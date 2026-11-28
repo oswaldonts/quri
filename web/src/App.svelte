@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import ConfirmDialog from './lib/ConfirmDialog.svelte'
   import Home from './lib/Home.svelte'
   import Login from './lib/Login.svelte'
   import { session } from './lib/session.svelte'
@@ -7,6 +8,8 @@
 
   onMount(() => session.check())
 </script>
+
+<ConfirmDialog />
 
 {#if session.state === 'loading'}
   <p class="center muted">Cargando…</p>

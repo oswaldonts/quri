@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose, confirmAction } from './confirm.svelte'
   import { revealRow } from './flash'
   import DatePicker from './DatePicker.svelte'
   import Select from './Select.svelte'
@@ -238,12 +239,19 @@
   }
 
   async function remove(expense: Schemas['Expense']) {
-    if (!confirm(`¿Eliminar el gasto de ${formatMoney(expense.amount, expense.currency)}?`)) return
+    const repeats = !!expense.series_id && (expense.series_no ?? 0) < (expense.series_total ?? 0)
+    const label = `¿Eliminar el gasto de ${formatMoney(expense.amount, expense.currency)}?`
     // A recurring expense can go away alone or together with its later installments.
-    const following =
-      !!expense.series_id &&
-      (expense.series_no ?? 0) < (expense.series_total ?? 0) &&
-      confirm('Este gasto se repite. Aceptar: eliminar también las cuotas de los meses siguientes. Cancelar: solo esta.')
+    const picked = repeats
+      ? await choose('Eliminar gasto', `${label} Este gasto se repite en los meses siguientes.`, [
+          { value: 'one', label: 'Solo esta', danger: true },
+          { value: 'following', label: 'Esta y las siguientes', danger: true },
+        ])
+      : (await confirmAction(label, { title: 'Eliminar gasto', confirmLabel: 'Eliminar', danger: true }))
+        ? 'one'
+        : null
+    if (!picked) return
+    const following = picked === 'following'
     try {
       const { error, response } = await api.DELETE('/periods/{period}/expenses/{id}', {
         params: { path: { period, id: expense.id }, query: { following } },
@@ -384,10 +392,10 @@
     <p class="error" role="alert">{loadError}</p>
   {:else if expenses.length}
     <div class="rd-accordion categories">
-      {#each groups as c, i (c.id)}
+      {#each groups as c (c.id)}
         {@const counted = c.items.filter((e) => !e.disabled)}
         {@const total = sumAmounts(counted.map((e) => e.amount))}
-        <details open={i === 0 || c.id === openCat}>
+        <details open={c.id === openCat}>
           <summary>
             <span class="cat-name">{c.name} <span class="muted">({c.items.length})</span></span>
             <span class="cat-share" aria-hidden="true">
