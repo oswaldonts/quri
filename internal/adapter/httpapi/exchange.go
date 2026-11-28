@@ -115,7 +115,7 @@ type Exchange struct {
 	ID          string    `json:"id"`
 	Period      string    `json:"period" example:"2026-07"`
 	From        Money     `json:"from"`
-	To          Money     `json:"to"`
+	To          Money     `json:"to" doc:"What the rate gives (amount × rate)."`
 	Rate        string    `json:"rate" example:"3.25"`
 	Description string    `json:"description"`
 	ExchangedOn string    `json:"exchanged_on" format:"date" example:"2026-08-01"`
@@ -169,9 +169,10 @@ func registerRates(api huma.API, rates RateManager) {
 		Method:      http.MethodPut,
 		Path:        "/periods/{period}/rates/{pair}",
 		Summary:     "Set the rate of a period",
-		Description: "Creates or replaces the rate. Exchanges already registered keep the rate they were made with.",
-		Tags:        []string{tagRates},
-		Errors:      []int{http.StatusUnprocessableEntity},
+		Description: "Creates or replaces the rate. Exchanges already registered keep the rate they were made with. " +
+			"A period without a rate uses the latest earlier one of the pair.",
+		Tags:   []string{tagRates},
+		Errors: []int{http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *SetRateInput) (*RateOutput, error) {
 		pr, err := rates.SetRate(ctx, exchange.SetRateInput{PairInput: in.toInput(), Rate: in.Body.Rate})
 		if err != nil {
@@ -185,6 +186,7 @@ func registerRates(api huma.API, rates RateManager) {
 		Method:      http.MethodGet,
 		Path:        "/periods/{period}/rates/{pair}",
 		Summary:     "Get the rate of a period",
+		Description: "A period without its own rate gets the latest earlier one of the pair: its period field says which month it was set in.",
 		Tags:        []string{tagRates},
 		Errors:      []int{http.StatusNotFound, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *GetRateInput) (*RateOutput, error) {

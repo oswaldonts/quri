@@ -43,9 +43,10 @@ func (r *RateRepository) SaveRate(ctx context.Context, pr exchange.PeriodRate) e
 	})
 }
 
-// FindRate returns exchange.ErrRateNotFound when the pair has no rate in the period.
+// FindRate returns the rate of the period or, failing that, the latest earlier one of the pair.
+// It returns exchange.ErrRateNotFound when the pair has no rate up to the period.
 func (r *RateRepository) FindRate(ctx context.Context, p period.Period, from, to money.Currency) (exchange.PeriodRate, error) {
-	row, err := r.q.GetRate(ctx, sqlitedb.GetRateParams{
+	row, err := r.q.GetLatestRate(ctx, sqlitedb.GetLatestRateParams{
 		Period:       p.String(),
 		FromCurrency: string(from),
 		ToCurrency:   string(to),
@@ -198,7 +199,7 @@ func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in
 	if _, err := q.UpdateIncome(ctx, sqlitedb.UpdateIncomeParams{
 		Currency:    string(in.Amount.Currency()),
 		AmountMinor: in.Amount.Amount(),
-		Kind:        string(in.Kind),
+		Kind:        storedKind(in.Kind),
 		Description: in.Description,
 		ReceivedOn:  in.ReceivedOn.Format(time.DateOnly),
 		Status:      storedStatus(in.Status),

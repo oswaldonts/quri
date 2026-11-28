@@ -10,6 +10,13 @@ SELECT period, from_currency, to_currency, rate_scaled, updated_at
 FROM rates
 WHERE period = ? AND from_currency = ? AND to_currency = ?;
 
+-- name: GetLatestRate :one
+SELECT period, from_currency, to_currency, rate_scaled, updated_at
+FROM rates
+WHERE period <= ? AND from_currency = ? AND to_currency = ?
+ORDER BY period DESC
+LIMIT 1;
+
 -- name: InsertExchange :exec
 INSERT INTO exchanges (
     id, period, from_currency, from_amount_minor, to_currency, to_amount_minor,

@@ -119,3 +119,74 @@ func TestDeleteRate(t *testing.T) {
 	assertProblem(t, send(h, http.MethodGet, ratePath, ""), http.StatusNotFound)
 	assertProblem(t, send(h, http.MethodDelete, ratePath, ""), http.StatusNotFound)
 }
+
+func TestRateFallsBackToEarlierPeriod(t *testing.T) {
+	h := newTestRouter(t)
+	send(h, http.MethodPut, ratePath, `{"rate": "3.25"}`)
+
+	rec := send(h, http.MethodGet, "/periods/2026-08/rates/USD-PEN", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET: status = %d (body: %s)", rec.Code, rec.Body)
+	}
+	var got Rate
+	decode(t, rec, &got)
+	if got.Rate != "3.25" || got.Period != "2026-07" {
+		t.Errorf("rate = %+v, want 3.25 set in 2026-07", got)
+	}
+
+	// An exchange of the new month uses it without anyone setting it again.
+	rec = send(h, http.MethodPost, "/periods/2026-08/exchanges", exchangeBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST: status = %d (body: %s)", rec.Code, rec.Body)
+	}
+	assertProblem(t, send(h, http.MethodGet, "/periods/2026-06/rates/USD-PEN", ""), http.StatusNotFound)
+}
+
+func TestExchangeGainIncome(t *testing.T) {
+	h := newTestRouter(t)
+
+	rec := send(h, http.MethodPost, "/periods/2026-07/incomes",
+		`{"currency":"PEN","amount":"38.00","kind":"exchange_gain","description":"Mejor tasa","received_on":"2026-07-10"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST: status = %d (body: %s)", rec.Code, rec.Body)
+	}
+	var in Income
+	decode(t, rec, &in)
+	if in.Kind != "exchange_gain" || in.Amount != "38.00" {
+		t.Errorf("income = %+v", in)
+	}
+
+	// It is its own bucket in the summary: not an ordinary extra, but part of the total.
+	rec = send(h, http.MethodGet, "/periods/2026-07/summary", "")
+	var sum Summary
+	decode(t, rec, &sum)
+	found := false
+	for _, c := range sum.Currencies {
+		if c.Currency == "PEN" {
+			found = true
+			if c.Income.ExchangeGain != "38.00" || c.Income.Extra != "0.00" || c.Income.Total != "38.00" {
+				t.Errorf("PEN income = %+v", c.Income)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no PEN summary")
+	}
+
+	// A category contribution is for ordinary extras only.
+	assertProblem(t, send(h, http.MethodPost, "/periods/2026-07/incomes",
+		`{"currency":"PEN","amount":"10.00","kind":"exchange_gain","category_id":"loan","description":"x","received_on":"2026-07-10"}`), http.StatusUnprocessableEntity)
+
+	// It can be corrected and deleted like any other income, and keeps its kind.
+	rec = send(h, http.MethodPatch, "/periods/2026-07/incomes/"+in.ID, `{"amount":"40.00"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH: status = %d (body: %s)", rec.Code, rec.Body)
+	}
+	decode(t, rec, &in)
+	if in.Kind != "exchange_gain" || in.Amount != "40.00" {
+		t.Errorf("patched income = %+v", in)
+	}
+	if rec := send(h, http.MethodDelete, "/periods/2026-07/incomes/"+in.ID, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE: status = %d", rec.Code)
+	}
+}

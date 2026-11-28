@@ -66,6 +66,33 @@ func (q *Queries) GetExchange(ctx context.Context, id string) (Exchange, error) 
 	return i, err
 }
 
+const getLatestRate = `-- name: GetLatestRate :one
+SELECT period, from_currency, to_currency, rate_scaled, updated_at
+FROM rates
+WHERE period <= ? AND from_currency = ? AND to_currency = ?
+ORDER BY period DESC
+LIMIT 1
+`
+
+type GetLatestRateParams struct {
+	Period       string
+	FromCurrency string
+	ToCurrency   string
+}
+
+func (q *Queries) GetLatestRate(ctx context.Context, arg GetLatestRateParams) (Rate, error) {
+	row := q.db.QueryRowContext(ctx, getLatestRate, arg.Period, arg.FromCurrency, arg.ToCurrency)
+	var i Rate
+	err := row.Scan(
+		&i.Period,
+		&i.FromCurrency,
+		&i.ToCurrency,
+		&i.RateScaled,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getRate = `-- name: GetRate :one
 SELECT period, from_currency, to_currency, rate_scaled, updated_at
 FROM rates

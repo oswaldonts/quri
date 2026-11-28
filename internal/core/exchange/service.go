@@ -25,7 +25,9 @@ const maxDescriptionLength = 200
 type RateRepository interface {
 	// SaveRate creates or replaces the rate for its period and pair.
 	SaveRate(ctx context.Context, r PeriodRate) error
-	// FindRate returns ErrRateNotFound when no rate was set.
+	// FindRate returns the rate of the period or, when it has none, the latest earlier one of the
+	// pair: the rate rarely changes, so a month starts with the last one used. It returns
+	// ErrRateNotFound when the pair never had a rate.
 	FindRate(ctx context.Context, p period.Period, from, to money.Currency) (PeriodRate, error)
 	// DeleteRate returns ErrRateNotFound when no rate was set.
 	DeleteRate(ctx context.Context, p period.Period, from, to money.Currency) error
@@ -33,14 +35,13 @@ type RateRepository interface {
 
 // Repository stores exchanges.
 type Repository interface {
-	// Save stores the exchange together with the income and the expense it generates,
-	// atomically: either all three are saved or none is.
+	// Save stores the exchange together with the income and the expense it generates, atomically.
 	Save(ctx context.Context, e Exchange, in income.Income, out expense.Expense) error
 	// Get returns ErrNotFound if no exchange has the ID.
 	Get(ctx context.Context, id string) (Exchange, error)
 	// ListByPeriod returns the exchanges of the period ordered by date.
 	ListByPeriod(ctx context.Context, p period.Period) ([]Exchange, error)
-	// Delete removes the exchange with its income and expense, atomically.
+	// Delete removes the exchange with its income, and expense, atomically.
 	Delete(ctx context.Context, e Exchange) error
 	// Update replaces the exchange, its income (by ID) and its expense (by exchange ID), atomically.
 	Update(ctx context.Context, e Exchange, in income.Income, out expense.Expense) error

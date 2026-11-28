@@ -38,11 +38,17 @@ func (f *fakeRates) DeleteRate(_ context.Context, p period.Period, from, to mone
 }
 
 func (f *fakeRates) FindRate(_ context.Context, p period.Period, from, to money.Currency) (PeriodRate, error) {
-	r, ok := f.rates[rateKey(p, from, to)]
+	var found PeriodRate
+	ok := false
+	for _, r := range f.rates {
+		if r.From == from && r.To == to && r.Period.String() <= p.String() && (!ok || r.Period.String() > found.Period.String()) {
+			found, ok = r, true
+		}
+	}
 	if !ok {
 		return PeriodRate{}, ErrRateNotFound
 	}
-	return r, nil
+	return found, nil
 }
 
 // fakeExchanges records exchanges and the incomes and expenses saved with them.
@@ -421,4 +427,40 @@ func (anyCurrency) Require(_ context.Context, c money.Currency) error {
 		return ErrInvalidInput // stands for a currency that was never registered
 	}
 	return nil
+}
+
+func TestRateFallsBackToEarlierPeriod(t *testing.T) {
+	f := newFixture()
+	ctx := context.Background()
+	f.setRate(t, "3.25") // july
+
+	august := PairInput{Period: "2026-08", From: "USD", To: "PEN"}
+	got, err := f.svc.Rate(ctx, august)
+	if err != nil {
+		t.Fatalf("Rate: %v", err)
+	}
+	if got.Rate.String() != "3.25" || got.Period.String() != "2026-07" {
+		t.Errorf("rate = %s of %s, want 3.25 of 2026-07", got.Rate, got.Period)
+	}
+
+	ex, err := f.svc.Register(ctx, RegisterInput{PairInput: august, Amount: "100", ExchangedOn: "2026-08-01"})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if ex.To.String() != "325.00" {
+		t.Errorf("to = %s, want 325.00", ex.To)
+	}
+
+	june := PairInput{Period: "2026-06", From: "USD", To: "PEN"}
+	if _, err := f.svc.Rate(ctx, june); !errors.Is(err, ErrRateNotFound) {
+		t.Errorf("a month before the first rate: err = %v, want %v", err, ErrRateNotFound)
+	}
+
+	// The month's own rate wins over the inherited one.
+	if _, err := f.svc.SetRate(ctx, SetRateInput{PairInput: august, Rate: "3.40"}); err != nil {
+		t.Fatalf("SetRate: %v", err)
+	}
+	if got, _ := f.svc.Rate(ctx, august); got.Rate.String() != "3.4" || got.Period.String() != "2026-08" {
+		t.Errorf("rate = %s of %s, want 3.4 of 2026-08", got.Rate, got.Period)
+	}
 }
