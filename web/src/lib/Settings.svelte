@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte'
   import Select from './Select.svelte'
   import { onMount } from 'svelte'
-  import { api, connectionError, failureMessage } from './api'
+  import { api, apiErrorMessage, connectionError, failureMessage } from './api'
   import Categories from './Categories.svelte'
   import { currencies } from './currencies.svelte'
   import { settings } from './appSettings.svelte'
@@ -20,12 +21,15 @@
 
   let defaultError = $state('')
 
-  // Only the desktop app offers backups: it binds these two functions into the window.
+  // The desktop app binds these two functions into the window (native file dialogs). Everywhere
+  // else the server offers the same through GET/PUT /backup.
   type BackupApi = { ExportBackup: () => Promise<string>; ImportBackup: () => Promise<boolean> }
   const backup = (window as unknown as { go?: { main?: { Backup?: BackupApi } } }).go?.main?.Backup
   let backupMessage = $state('')
   let backupError = $state('')
   let backupBusy = $state(false)
+
+  let fileInput = $state<HTMLInputElement>()
 
   async function runBackup(action: 'export' | 'import') {
     backupBusy = true
@@ -39,6 +43,32 @@
       }
     } catch (e) {
       backupError = String(e)
+    } finally {
+      backupBusy = false
+    }
+  }
+
+  async function uploadBackup() {
+    const file = fileInput?.files?.[0]
+    if (fileInput) fileInput.value = ''
+    if (!file) return
+    if (!(await confirmAction(`¿Reemplazar todos los datos por los de ${file.name}? Los datos actuales se guardan en el servidor como income.db.before-restore.`, { title: 'Restaurar copia', confirmLabel: 'Reemplazar', danger: true }))) return
+    backupBusy = true
+    backupMessage = backupError = ''
+    try {
+      const response = await fetch('/backup', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      })
+      if (response.ok) {
+        location.reload()
+        return
+      }
+      const error = await response.json().catch(() => undefined)
+      backupError = failureMessage(response, error) || apiErrorMessage(error)
+    } catch {
+      backupError = connectionError
     } finally {
       backupBusy = false
     }
@@ -110,7 +140,7 @@
   }
 
   async function remove(current: string) {
-    if (!confirm(`¿Quitar la moneda ${current}?`)) return
+    if (!(await confirmAction(`¿Quitar la moneda ${current}?`, { title: 'Quitar moneda', confirmLabel: 'Quitar', danger: true }))) return
     error = ''
     try {
       const { error: failure, response } = await api.DELETE('/currencies/{code}', { params: { path: { code: current } } })
@@ -214,20 +244,27 @@
   <p class="muted">Sin moneda por defecto se abre la última que usaste. El orden de las monedas se cambia en la pestaña Monedas.</p>
 </section>
 
-{#if backup}
 <section class="panel" aria-labelledby="backup-title">
   <div class="panel-head">
     <h2 id="backup-title">Copia de seguridad</h2>
   </div>
   <div style="display: flex; gap: 0.5rem; flex-wrap: wrap">
-    <button class="primary" disabled={backupBusy} onclick={() => runBackup('export')}>Exportar copia</button>
-    <button disabled={backupBusy} onclick={() => runBackup('import')}>Restaurar copia</button>
+    {#if backup}
+      <button class="primary" disabled={backupBusy} onclick={() => runBackup('export')}>Exportar copia</button>
+      <button disabled={backupBusy} onclick={() => runBackup('import')}>Restaurar copia</button>
+    {:else}
+      <button class="primary" onclick={() => location.assign('/backup')}>Exportar copia</button>
+      <button disabled={backupBusy} onclick={() => fileInput?.click()}>Restaurar copia</button>
+      <input bind:this={fileInput} type="file" accept=".db" hidden onchange={uploadBackup} />
+    {/if}
   </div>
   {#if backupMessage}<p role="status">{backupMessage}</p>{/if}
   {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
-  <p class="muted">Tus datos viven solo en este equipo. Guarda copias en otro lugar (un disco externo, la nube) para no perderlos. Al restaurar, los datos actuales se reemplazan por los de la copia.</p>
+  <p class="muted">
+    {backup ? 'Tus datos viven solo en este equipo.' : 'Tus datos viven en el servidor.'}
+    Guarda copias en otro lugar (un disco externo, la nube) para no perderlos. La copia es un solo archivo: restáuralo aquí o en otra instalación de Quri para mover tus datos. Al restaurar, los datos actuales se reemplazan por los de la copia.
+  </p>
 </section>
-{/if}
 
 {:else}
 <Categories {period} {onchange} />

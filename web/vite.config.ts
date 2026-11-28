@@ -13,6 +13,8 @@ const apiPaths = [
   '/periods',
   '/categories',
   '/accounts',
+  '/transfers',
+  '/backup',
   '/currencies',
   '/settings',
   '/trends',

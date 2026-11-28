@@ -27,11 +27,7 @@ class AppSettings {
     return this.patch({ default_currency: code })
   }
 
-  async setClosedThrough(period: string): Promise<string> {
-    return this.patch({ closed_through: period })
-  }
-
-  private async patch(body: { default_currency?: string; closed_through?: string }): Promise<string> {
+  private async patch(body: { default_currency?: string }): Promise<string> {
     const { data, error, response } = await api.PATCH('/settings', { body })
     if (data) this.apply(data)
     return error ? failureMessage(response, error) : ''

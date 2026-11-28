@@ -46,6 +46,30 @@ export interface paths {
         patch: operations["update-account"];
         trace?: never;
     };
+    "/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a copy of the whole database
+         * @description A single SQLite file with everything: restore it here or on another installation.
+         */
+        get: operations["export-backup"];
+        /**
+         * Replace all the data with a copy
+         * @description Everything currently stored is replaced by the contents of the uploaded database (a file from GET /backup, from this or another installation). The previous data is kept as income.db.before-restore next to the database.
+         */
+        put: operations["restore-backup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/categories": {
         parameters: {
             query?: never;
@@ -215,7 +239,7 @@ export interface paths {
         };
         /**
          * Money left in a period
-         * @description Per currency, carried over from the previous period + income − spent. The quick answer to "how much do I have left?"; the leftover of each month is carried into the next one automatically. the summary has the same figure plus the detail by category, tag and item.
+         * @description Per currency, income − spent. The quick answer to "how much do I have left?"; the leftover of a month reaches the next one as an extra income when the month is closed. The summary has the same figure plus the detail by category, tag and item.
          */
         get: operations["get-available"];
         put?: never;
@@ -344,6 +368,26 @@ export interface paths {
          * @description Removes the category from the period only; the category stays in the catalog and in other periods. The period keeps its own list from then on. System categories can't be removed.
          */
         delete: operations["deactivate-period-category"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/periods/{period}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a month
+         * @description Finishes the period: what it left over in each currency (its real balance if registered, otherwise the available money) becomes an extra income of the next period, described as "Sobrante de <month>". A currency that ended short carries nothing and is reported in shortfalls. The period is recorded as the last one closed.
+         */
+        post: operations["close-period"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -497,7 +541,7 @@ export interface paths {
         put?: never;
         /**
          * Register an income
-         * @description Registers money received for the period (salary or extra). An extra income may be contributed to a category (category_id), e.g. an exchange gain assigned to a loan.
+         * @description Registers money received for the period (salary, extra or exchange_gain). An extra income may be contributed to a category (category_id), e.g. a gift assigned to a loan.
          */
         post: operations["register-income"];
         delete?: never;
@@ -537,11 +581,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the rate of a period */
+        /**
+         * Get the rate of a period
+         * @description A period without its own rate gets the latest earlier one of the pair: its period field says which month it was set in.
+         */
         get: operations["get-rate"];
         /**
          * Set the rate of a period
-         * @description Creates or replaces the rate. Exchanges already registered keep the rate they were made with.
+         * @description Creates or replaces the rate. Exchanges already registered keep the rate they were made with. A period without a rate uses the latest earlier one of the pair.
          */
         put: operations["set-rate"];
         post?: never;
@@ -550,6 +597,26 @@ export interface paths {
          * @description Exchanges already registered keep the rate they were made with.
          */
         delete: operations["delete-rate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/periods/{period}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen the last closed month
+         * @description Undoes the closing: the extra incomes it created in the next period are removed and the previous period becomes the last one closed.
+         */
+        post: operations["reopen-period"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -724,20 +791,10 @@ export interface components {
         };
         Available: {
             /**
-             * @description carried_over + income − spent: the money left.
+             * @description income − spent: the money left.
              * @example 3018.00
              */
             available: string;
-            /**
-             * @description Where carried_over comes from; omitted when nothing is carried.
-             * @enum {string}
-             */
-            carried_from?: "real" | "available";
-            /**
-             * @description Money brought from the previous period (its real balance if registered, otherwise its available money).
-             * @example 3018.00
-             */
-            carried_over: string;
             /** @example PEN */
             currency: string;
             /**
@@ -814,6 +871,14 @@ export interface components {
             /** @description Managed by the application; can't be modified. */
             system: boolean;
         };
+        ClosedPeriod: {
+            /** @description The extra incomes created in the next period, one per currency with money left. */
+            carried: components["schemas"]["Income"][] | null;
+            /** @example 2026-10 */
+            period: string;
+            /** @description Currencies that ended short: nothing is carried for them. */
+            shortfalls: components["schemas"]["Shortfall"][] | null;
+        };
         ContributionTotal: {
             /** @example 118.00 */
             amount: string;
@@ -887,17 +952,10 @@ export interface components {
             symbol: string;
         };
         CurrencySummary: {
-            /** @description carried_over + income total − spent: the money that should be left. */
+            /** @description income total − spent: the money that should be left. What the previous month left over is an extra income once that month is closed. */
             available: string;
             /** @description Sum of the category budgets, if any. */
             budgeted?: string;
-            /**
-             * @description Where carried_over comes from; omitted when nothing is carried.
-             * @enum {string}
-             */
-            carried_from?: "real" | "available";
-            /** @description Money brought from the previous period (its real balance if registered, otherwise its available money). */
-            carried_over: string;
             /** @description Spent in committed categories (must be paid every month). */
             committed: string;
             /** @description Extra incomes assigned to a category (aportes), highest first. They are income, already counted in income.extra. */
@@ -926,6 +984,8 @@ export interface components {
         CurrencySummaryIncomeStruct: {
             /** @description Received through currency exchanges. */
             exchange: string;
+            /** @description Extra money exchanges returned by getting a better rate than the period's. Counted in total, not in extra. */
+            exchange_gain: string;
             /** @description Includes contributions to categories. */
             extra: string;
             salary: string;
@@ -993,6 +1053,7 @@ export interface components {
             rate: string;
             /** @enum {string} */
             status: "planned" | "confirmed";
+            /** @description What the rate gives (amount × rate). */
             to: components["schemas"]["Money"];
             /** @description Account that received the converted amount; empty when not tracked. */
             to_account_id: string;
@@ -1079,6 +1140,11 @@ export interface components {
         Income: {
             /** @example 1330.00 */
             amount: string;
+            /**
+             * @description Set when this extra is what that closed period left over. It can't be edited or deleted: reopen the period instead.
+             * @example 2026-06
+             */
+            carried_from?: string;
             /** @description Set when an extra income is contributed to a category. */
             category_id?: string;
             /** Format: date-time */
@@ -1088,7 +1154,7 @@ export interface components {
             description: string;
             id: string;
             /** @enum {string} */
-            kind: "salary" | "extra" | "exchange";
+            kind: "salary" | "extra" | "exchange" | "exchange_gain";
             /** @example 2026-07 */
             period: string;
             /**
@@ -1136,17 +1202,10 @@ export interface components {
             source: "own" | "inherited" | "catalog";
         };
         PeriodCurrencySummary: {
-            /** @description carried_over + income total − spent: the money that should be left. */
+            /** @description income total − spent: the money that should be left. What the previous month left over is an extra income once that month is closed. */
             available: string;
             /** @description Sum of the category budgets, if any. */
             budgeted?: string;
-            /**
-             * @description Where carried_over comes from; omitted when nothing is carried.
-             * @enum {string}
-             */
-            carried_from?: "real" | "available";
-            /** @description Money brought from the previous period (its real balance if registered, otherwise its available money). */
-            carried_over: string;
             /** @description Spent in committed categories (must be paid every month). */
             committed: string;
             /** @description Extra incomes assigned to a category (aportes), highest first. They are income, already counted in income.extra. */
@@ -1177,6 +1236,8 @@ export interface components {
         PeriodCurrencySummaryIncomeStruct: {
             /** @description Received through currency exchanges. */
             exchange: string;
+            /** @description Extra money exchanges returned by getting a better rate than the period's. Counted in total, not in extra. */
+            exchange_gain: string;
             /** @description Includes contributions to categories. */
             extra: string;
             salary: string;
@@ -1329,10 +1390,10 @@ export interface components {
             /** @example Sueldo julio */
             description?: string;
             /**
-             * @description Exchange incomes are created by POST /periods/{period}/exchanges.
+             * @description exchange_gain is what exchanges returned over the rate (a better rate than the period's): the user types the total received and the client sends the difference as amount. Exchange incomes are created by POST /periods/{period}/exchanges.
              * @enum {string}
              */
-            kind: "salary" | "extra";
+            kind: "salary" | "extra" | "exchange_gain";
             /**
              * Format: date
              * @example 2026-07-31
@@ -1403,6 +1464,15 @@ export interface components {
         };
         SetupInputBody: {
             password: string;
+        };
+        Shortfall: {
+            /**
+             * @description Negative: what was spent beyond the money available.
+             * @example -120.00
+             */
+            amount: string;
+            /** @example PEN */
+            currency: string;
         };
         Summary: {
             /** @description One block per currency with incomes, expenses or a real balance. */
@@ -1521,7 +1591,7 @@ export interface components {
             currency?: string;
             description?: string;
             /** @enum {string} */
-            kind?: "salary" | "extra";
+            kind?: "salary" | "extra" | "exchange_gain";
             /** Format: date */
             received_on?: string;
             /**
@@ -1531,7 +1601,7 @@ export interface components {
             status?: "planned" | "confirmed";
         };
         UpdateSettingsInputBody: {
-            /** @description Closes the month: the period just finished (YYYY-MM). Empty reopens. */
+            /** @description Only moves the marker. To close a month use POST /periods/{period}/close, which also carries the leftover into the next one; to reopen, POST /periods/{period}/reopen. */
             closed_through?: string;
             /** @description A registered currency; empty clears it. */
             default_currency?: string;
@@ -1722,6 +1792,76 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
                 };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "export-backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The database file */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "restore-backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {
@@ -2745,6 +2885,56 @@ export interface operations {
             };
         };
     };
+    "close-period": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Month the money was earned (YYYY-MM). */
+                period: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedPeriod"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-exchanges": {
         parameters: {
             query?: never;
@@ -3619,6 +3809,54 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
                 };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reopen-period": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Month the money was earned (YYYY-MM). */
+                period: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Conflict */
             409: {

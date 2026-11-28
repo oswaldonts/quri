@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte'
   import DatePicker from './DatePicker.svelte'
   import Select from './Select.svelte'
   import { today } from './dates'
@@ -201,7 +202,7 @@
 
   async function removeMove(t: Schemas['Transfer']) {
     const text = `${formatMoney(t.amount.amount, t.amount.currency)} de ${accountName(t.from_account_id)} a ${accountName(t.to_account_id)}`
-    if (!confirm(`¿Eliminar el movimiento ${text}? Los saldos vuelven a como estaban.`)) return
+    if (!(await confirmAction(`¿Eliminar el movimiento ${text}? Los saldos vuelven a como estaban.`, { title: 'Eliminar movimiento', confirmLabel: 'Eliminar', danger: true }))) return
     try {
       const { error, response } = await api.DELETE('/transfers/{id}', { params: { path: { id: t.id } } })
       if (error) loadError = failureMessage(response, error)
@@ -212,7 +213,7 @@
   }
 
   async function remove(account: Schemas['Account']) {
-    if (!confirm(`¿Eliminar la cuenta ${account.name}?`)) return
+    if (!(await confirmAction(`¿Eliminar la cuenta ${account.name}?`, { title: 'Eliminar cuenta', confirmLabel: 'Eliminar', danger: true }))) return
     try {
       const { error, response } = await api.DELETE('/accounts/{id}', { params: { path: { id: account.id } } })
       if (error) loadError = failureMessage(response, error)

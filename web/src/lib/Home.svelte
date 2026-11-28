@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte'
   import Logo from './Logo.svelte'
   import Select from './Select.svelte'
   import MonthPicker from './MonthPicker.svelte'
   import { onMount } from 'svelte'
-  import { api, apiErrorMessage, connectionError, type Schemas } from './api'
+  import { api, apiErrorMessage, connectionError, failureMessage, type Schemas } from './api'
   import { monthName, shift, toPeriod } from './dates'
   import Accounts from './Accounts.svelte'
   import Exchanges from './Exchanges.svelte'
@@ -66,12 +67,40 @@
   })
 
   let closeError = $state('')
+  let closeNotice = $state('')
+  // Closing turns what the month left over into an Extra income of the next one; a currency that
+  // ended short carries nothing, so the user is told.
   async function closeMonth() {
-    if (!confirm(`¿Cerrar ${monthName(live)}? Pasarás a trabajar con el dinero de ${monthName(shift(live, 1))}. Podrás reabrirlo.`)) return
-    closeError = await settings.setClosedThrough(live)
+    if (!(await confirmAction(`¿Cerrar ${monthName(live)}? Lo que sobre se sumará como Extra en ${monthName(shift(live, 1))}. Podrás reabrirlo.`, { title: 'Cerrar mes', confirmLabel: 'Cerrar mes' }))) return
+    closeError = closeNotice = ''
+    try {
+      const { data, error, response } = await api.POST('/periods/{period}/close', { params: { path: { period: live } } })
+      if (error) {
+        closeError = failureMessage(response, error)
+        return
+      }
+      const shortfalls = data.shortfalls ?? []
+      if (shortfalls.length > 0) {
+        const short = shortfalls.map((s) => money(s.amount, s.currency)).join(', ')
+        closeNotice = `Terminaste ${monthName(data.period)} con faltante (${short}): no se arrastra nada de esa moneda.`
+      }
+      await settings.load()
+    } catch {
+      closeError = connectionError
+    }
   }
   async function reopenMonth() {
-    closeError = await settings.setClosedThrough(shift(live, -2))
+    closeError = closeNotice = ''
+    try {
+      const { error, response } = await api.POST('/periods/{period}/reopen', { params: { path: { period: shift(live, -1) } } })
+      if (error) {
+        closeError = failureMessage(response, error)
+        return
+      }
+      await settings.load()
+    } catch {
+      closeError = connectionError
+    }
   }
 
   function showView(next: typeof view) {
@@ -249,6 +278,7 @@
               <button class="link neutral" onclick={reopenMonth}>Reabrir {monthName(shift(live, -1))}</button>
             {/if}
             {#if closeError}<p class="error" role="alert">{closeError}</p>{/if}
+            {#if closeNotice}<p class="muted" role="status">{closeNotice}</p>{/if}
           {/if}
         </div>
       {/if}
@@ -363,10 +393,6 @@
               <p class="big" class:negative={isNegative(avail)}>{money(avail, c.currency)}</p>
               <dl class="mini">
                 <div>
-                  <dt>Arrastrado</dt>
-                  <dd>{money(c.carried_over, c.currency)}</dd>
-                </div>
-                <div>
                   <dt>Gastado</dt>
                   <dd>{money(c.spent, c.currency)}</dd>
                 </div>
@@ -389,8 +415,9 @@
               <p class="big">{money(c.income.total, c.currency)}</p>
               <div class="chips">
                 <span>Sueldo {money(c.income.salary, c.currency)}</span>
-                <span>Extra {money(c.income.extra, c.currency)}</span>
                 {#if !isZero(c.income.exchange)}<span>Cambios {money(c.income.exchange, c.currency)}</span>{/if}
+                <span>Extra {money(c.income.extra, c.currency)}</span>
+                {#if !isZero(c.income.exchange_gain)}<span>Extra de cambio {money(c.income.exchange_gain, c.currency)}</span>{/if}
               </div>
             </div>
           </div>

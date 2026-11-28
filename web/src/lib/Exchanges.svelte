@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte'
   import { revealRow } from './flash'
   import DatePicker from './DatePicker.svelte'
   import Select from './Select.svelte'
@@ -58,8 +59,10 @@
   let editingId = $state('')
   let formEl = $state<HTMLFormElement>()
 
-  // The period's rate for the pair chosen in the form. undefined: still loading; null: none set.
+  // The rate for the pair chosen in the form: the period's own or, when it has none, the latest
+  // earlier one (rateFrom says which month). undefined: still loading; null: the pair never had one.
   let rate = $state<string | null | undefined>(undefined)
+  let rateFrom = $state('')
   let rateInput = $state('')
   let editingRate = $state(false)
   let rateVersion = $state(0)
@@ -101,7 +104,10 @@
     api
       .GET('/periods/{period}/rates/{pair}', { params: { path: { period, pair } }, signal: controller.signal })
       .then(({ data, response }) => {
-        if (data) rate = data.rate
+        if (data) {
+          rate = data.rate
+          rateFrom = data.period
+        }
         else if (response.status === 404) rate = null
       })
       .catch(() => {
@@ -234,7 +240,7 @@
 
   async function remove(exchange: Schemas['Exchange']) {
     const text = `${formatMoney(exchange.from.amount, exchange.from.currency)} → ${formatMoney(exchange.to.amount, exchange.to.currency)}`
-    if (!confirm(`¿Eliminar el cambio ${text}? También se eliminan el gasto y el ingreso que generó.`)) return
+    if (!(await confirmAction(`¿Eliminar el cambio ${text}? También se eliminan el gasto y el ingreso que generó.`, { title: 'Eliminar cambio', confirmLabel: 'Eliminar', danger: true }))) return
     try {
       const { error, response } = await api.DELETE('/periods/{period}/exchanges/{id}', {
         params: { path: { period, id: exchange.id } },
@@ -313,7 +319,7 @@
           <p class="muted">Buscando la tasa de {from} a {to}…</p>
         {:else if rate !== null && !editingRate}
           <p>
-            Tasa de este periodo: 1 {from} = <strong>{rate}</strong> {to}
+            {rateFrom === period ? 'Tasa de este periodo' : `Tasa de ${rateFrom} (se mantiene hasta que la cambies)`}: 1 {from} = <strong>{rate}</strong> {to}
             <button type="button" class="link neutral" onclick={() => ((editingRate = true), (rateInput = rate ?? ''))}>
               Cambiar tasa
             </button>
