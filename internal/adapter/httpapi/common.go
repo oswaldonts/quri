@@ -11,6 +11,7 @@ import (
 
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/account"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/auth"
+	"github.com/oswaldoaquinas/go-income-mgr/internal/core/backup"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/balance"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/budget"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/category"
@@ -19,6 +20,7 @@ import (
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/expense"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/income"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/money"
+	"github.com/oswaldoaquinas/go-income-mgr/internal/core/rollover"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/settings"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/summary"
 )
@@ -91,7 +93,9 @@ func toHTTPError(ctx context.Context, op string, err error) error {
 		errors.Is(err, settings.ErrInvalidInput),
 		errors.Is(err, balance.ErrInvalidInput),
 		errors.Is(err, summary.ErrInvalidInput),
-		errors.Is(err, budget.ErrInvalidInput):
+		errors.Is(err, budget.ErrInvalidInput),
+		errors.Is(err, rollover.ErrInvalidInput),
+		errors.Is(err, backup.ErrInvalid):
 		return huma.Error422UnprocessableEntity(err.Error())
 	case errors.Is(err, category.ErrNotFound),
 		errors.Is(err, income.ErrNotFound),
@@ -114,6 +118,8 @@ func toHTTPError(ctx context.Context, op string, err error) error {
 		errors.Is(err, category.ErrArchived),
 		errors.Is(err, category.ErrInUse),
 		errors.Is(err, income.ErrManagedByExchange),
+		errors.Is(err, income.ErrManagedByClose),
+		errors.Is(err, rollover.ErrState),
 		errors.Is(err, expense.ErrManagedByExchange):
 		// The request is valid but conflicts with the current state.
 		return huma.Error409Conflict(err.Error())

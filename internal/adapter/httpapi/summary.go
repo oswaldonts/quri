@@ -32,7 +32,9 @@ type CurrencySummary struct {
 		Salary   string `json:"salary"`
 		Exchange string `json:"exchange" doc:"Received through currency exchanges."`
 		Extra    string `json:"extra" doc:"Includes contributions to categories."`
-		Total    string `json:"total"`
+		// ExchangeGain is not part of extra: it is what exchanges returned over the rate's amount.
+		ExchangeGain string `json:"exchange_gain" doc:"Extra money exchanges returned by getting a better rate than the period's. Counted in total, not in extra."`
+		Total        string `json:"total"`
 	} `json:"income"`
 	Contributions []ContributionTotal `json:"contributions" doc:"Extra incomes assigned to a category (aportes), highest first. They are income, already counted in income.extra."`
 	Expenses      []ExpenseTotal      `json:"expenses" doc:"Spending per category (categories with expenses or a budget), highest first."`
@@ -44,9 +46,7 @@ type CurrencySummary struct {
 	Exchanged     string              `json:"exchanged" doc:"Spent in the system category Cambio."`
 	Spent         string              `json:"spent"`
 	Budgeted      string              `json:"budgeted,omitempty" doc:"Sum of the category budgets, if any."`
-	CarriedOver   string              `json:"carried_over" doc:"Money brought from the previous period (its real balance if registered, otherwise its available money)."`
-	CarriedFrom   string              `json:"carried_from,omitempty" enum:"real,available" doc:"Where carried_over comes from; omitted when nothing is carried."`
-	Available     string              `json:"available" doc:"carried_over + income total − spent: the money that should be left."`
+	Available     string              `json:"available" doc:"income total − spent: the money that should be left. What the previous month left over is an extra income once that month is closed."`
 	Real          string              `json:"real,omitempty" doc:"Real balance, if registered."`
 	Difference    string              `json:"difference,omitempty" doc:"available − real. 0 means every entry is registered; negative: more money than registered; positive: an expense is missing."`
 }
@@ -120,8 +120,6 @@ func toCurrencySummary(c summary.CurrencySummary) CurrencySummary {
 		Exchanged:     c.Exchanged.String(),
 		Spent:         c.Spent.String(),
 		Budgeted:      optional(c.Budgeted),
-		CarriedOver:   c.CarriedOver.String(),
-		CarriedFrom:   string(c.CarriedFrom),
 		Available:     c.Available.String(),
 		Real:          optional(c.Real),
 		Difference:    optional(c.Difference),
@@ -129,6 +127,7 @@ func toCurrencySummary(c summary.CurrencySummary) CurrencySummary {
 	cs.Income.Salary = c.Income.Salary.String()
 	cs.Income.Exchange = c.Income.Exchange.String()
 	cs.Income.Extra = c.Income.Extra.String()
+	cs.Income.ExchangeGain = c.Income.ExchangeGain.String()
 	cs.Income.Total = c.Income.Total.String()
 
 	for _, ct := range c.Contributions {
@@ -342,12 +341,10 @@ func registerTrends(api huma.API, summaries SummaryService) {
 
 // Available is what is left of a period in one currency.
 type Available struct {
-	Currency    string `json:"currency" example:"PEN"`
-	CarriedOver string `json:"carried_over" example:"3018.00" doc:"Money brought from the previous period (its real balance if registered, otherwise its available money)."`
-	CarriedFrom string `json:"carried_from,omitempty" enum:"real,available" doc:"Where carried_over comes from; omitted when nothing is carried."`
-	Income      string `json:"income" example:"4018.00" doc:"Every income of the period: salary, exchanges and extras."`
-	Spent       string `json:"spent" example:"1000.00" doc:"Every expense of the period, including the exchanges."`
-	Available   string `json:"available" example:"3018.00" doc:"carried_over + income − spent: the money left."`
+	Currency  string `json:"currency" example:"PEN"`
+	Income    string `json:"income" example:"4018.00" doc:"Every income of the period: salary, exchanges and extras."`
+	Spent     string `json:"spent" example:"1000.00" doc:"Every expense of the period, including the exchanges."`
+	Available string `json:"available" example:"3018.00" doc:"income − spent: the money left."`
 }
 
 // AvailableOutput is the response of GET /periods/{period}/available.
@@ -361,9 +358,9 @@ func registerAvailable(api huma.API, summaries SummaryService) {
 		Method:      http.MethodGet,
 		Path:        "/periods/{period}/available",
 		Summary:     "Money left in a period",
-		Description: "Per currency, carried over from the previous period + income − spent. The quick answer to " +
-			"\"how much do I have left?\"; the leftover of each month is carried into the next one automatically. " +
-			"the summary has the same figure plus the detail by category, tag and item.",
+		Description: "Per currency, income − spent. The quick answer to " +
+			"\"how much do I have left?\"; the leftover of a month reaches the next one as an extra income when the month is closed. " +
+			"The summary has the same figure plus the detail by category, tag and item.",
 		Tags:   []string{tagSummary},
 		Errors: []int{http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *PeriodViewInput) (*AvailableOutput, error) {
@@ -374,12 +371,10 @@ func registerAvailable(api huma.API, summaries SummaryService) {
 		out := &AvailableOutput{Body: make([]Available, 0, len(as))}
 		for _, a := range as {
 			out.Body = append(out.Body, Available{
-				Currency:    string(a.Currency),
-				CarriedOver: a.CarriedOver.String(),
-				CarriedFrom: string(a.CarriedFrom),
-				Income:      a.Income.String(),
-				Spent:       a.Spent.String(),
-				Available:   a.Available.String(),
+				Currency:  string(a.Currency),
+				Income:    a.Income.String(),
+				Spent:     a.Spent.String(),
+				Available: a.Available.String(),
 			})
 		}
 		return out, nil

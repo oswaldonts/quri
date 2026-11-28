@@ -69,10 +69,7 @@ type CurrencySummary struct {
 	Spent         money.Money  // total spent, whatever account it was paid from
 	Budgeted      *money.Money // sum of the category budgets, if any
 
-	CarriedOver money.Money // brought from the previous period (see CarriedFrom)
-	CarriedFrom CarrySource // "" when nothing is carried
-
-	Available  money.Money  // carried over + income total − spent: what should be left (banks and cash)
+	Available  money.Money  // income total − spent: what should be left (banks and cash)
 	Real       *money.Money // real balance, if registered
 	Difference *money.Money // available − real; 0 means every entry is registered
 }
@@ -82,7 +79,9 @@ type IncomeTotals struct {
 	Salary   money.Money
 	Exchange money.Money
 	Extra    money.Money // includes contributions to categories
-	Total    money.Money
+	// ExchangeGain is what exchanges returned over the rate's amount (a better rate than the period's).
+	ExchangeGain money.Money
+	Total        money.Money
 }
 
 // CategoryTotal is what was spent in a category.
@@ -130,20 +129,18 @@ type Service struct {
 	balances   BalanceReader
 	categories CategoryReader
 	budgets    BudgetReader
-	bounds     PeriodBounds
 }
 
 // NewService returns a Service reading from the given repositories.
 func NewService(incomes IncomeReader, expenses ExpenseReader, balances BalanceReader,
-	categories CategoryReader, budgets BudgetReader, bounds PeriodBounds) *Service {
+	categories CategoryReader, budgets BudgetReader) *Service {
 	return &Service{
 		incomes: incomes, expenses: expenses, balances: balances,
-		categories: categories, budgets: budgets, bounds: bounds,
+		categories: categories, budgets: budgets,
 	}
 }
 
-// Get builds the summary of a period, including what it carries from the previous
-// one, as seen from the view ("confirmed" by default, or "projected").
+// Get builds the summary of a period as seen from the view ("confirmed" by default, or "projected").
 func (s *Service) Get(ctx context.Context, periodStr, viewStr string) (Summary, error) {
 	p, err := period.Parse(periodStr)
 	if err != nil {
@@ -153,15 +150,11 @@ func (s *Service) Get(ctx context.Context, periodStr, viewStr string) (Summary, 
 	if err != nil {
 		return Summary{}, err
 	}
-	carry, err := s.carryInto(ctx, p, view)
-	if err != nil {
-		return Summary{}, err
-	}
-	return s.summarize(ctx, p, carry, view)
+	return s.summarize(ctx, p, view)
 }
 
-// summarize builds the summary of a period given what it carries.
-func (s *Service) summarize(ctx context.Context, p period.Period, carry carries, view View) (Summary, error) {
+// summarize builds the summary of a period.
+func (s *Service) summarize(ctx context.Context, p period.Period, view View) (Summary, error) {
 	incomes, expenses, balances, err := s.movements(ctx, p, view)
 	if err != nil {
 		return Summary{}, err
@@ -174,7 +167,7 @@ func (s *Service) summarize(ctx context.Context, p period.Period, carry carries,
 	if err != nil {
 		return Summary{}, fmt.Errorf("list budgets: %w", err)
 	}
-	return build(p, entries{incomes, expenses, balances, budgets}, catalog, carry), nil
+	return build(p, entries{incomes, expenses, balances, budgets}, catalog), nil
 }
 
 // GetCurrency builds the summary of one currency in a period. A currency without
@@ -200,7 +193,7 @@ type entries struct {
 }
 
 // build is pure: it only computes, which keeps it easy to test.
-func build(p period.Period, e entries, catalog []category.Category, carry carries) Summary {
+func build(p period.Period, e entries, catalog []category.Category) Summary {
 
 	categories := make(map[string]category.Category, len(catalog))
 	for _, c := range catalog {
@@ -215,9 +208,6 @@ func build(p period.Period, e entries, catalog []category.Category, carry carrie
 		return builders[c]
 	}
 
-	for c, cr := range carry {
-		get(c).carry = cr
-	}
 	for _, in := range e.incomes {
 		get(in.Amount.Currency()).addIncome(in)
 	}
@@ -251,7 +241,6 @@ type builder struct {
 	byItem         map[string]*ItemTotal
 
 	committed, discretionary, exchanged, spent money.Money
-	carry                                      Carry
 	real                                       *money.Money
 }
 
@@ -260,7 +249,7 @@ func newBuilder(c money.Currency, categories map[string]category.Category) *buil
 	return &builder{
 		currency:       c,
 		categories:     categories,
-		income:         IncomeTotals{Salary: zero, Exchange: zero, Extra: zero, Total: zero},
+		income:         IncomeTotals{Salary: zero, Exchange: zero, Extra: zero, ExchangeGain: zero, Total: zero},
 		byCategory:     map[string]*CategoryTotal{},
 		byContribution: map[string]*ContributionTotal{},
 		byGroup:        map[category.Group]money.Money{},
@@ -269,7 +258,6 @@ func newBuilder(c money.Currency, categories map[string]category.Category) *buil
 		committed:      zero,
 		discretionary:  zero,
 		exchanged:      zero,
-		carry:          Carry{Amount: zero},
 		spent:          zero,
 	}
 }
@@ -280,6 +268,8 @@ func (b *builder) addIncome(in income.Income) {
 		b.income.Salary = add(b.income.Salary, in.Amount)
 	case income.KindExchange:
 		b.income.Exchange = add(b.income.Exchange, in.Amount)
+	case income.KindExchangeGain:
+		b.income.ExchangeGain = add(b.income.ExchangeGain, in.Amount)
 	case income.KindExtra:
 		b.income.Extra = add(b.income.Extra, in.Amount)
 		if in.CategoryID != "" {
@@ -375,9 +365,7 @@ func (b *builder) result() CurrencySummary {
 		Discretionary: b.discretionary,
 		Exchanged:     b.exchanged,
 		Spent:         b.spent,
-		CarriedOver:   b.carry.Amount,
-		CarriedFrom:   b.carry.From,
-		Available:     sub(add(b.carry.Amount, b.income.Total), b.spent),
+		Available:     sub(b.income.Total, b.spent),
 		Real:          b.real,
 	}
 	if b.real != nil {

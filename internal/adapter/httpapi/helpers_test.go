@@ -22,6 +22,7 @@ import (
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/exchange"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/expense"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/income"
+	"github.com/oswaldoaquinas/go-income-mgr/internal/core/rollover"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/settings"
 	"github.com/oswaldoaquinas/go-income-mgr/internal/core/summary"
 )
@@ -59,7 +60,8 @@ func newTestRouter(t *testing.T) http.Handler {
 // for tests that exercise the unconfigured (AUTH_LOCAL_CREDENTIALS) setup flow.
 func newTestRouterWithAuth(t *testing.T, authSvc AuthService) http.Handler {
 	t.Helper()
-	db, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	db, err := sqlite.Open(context.Background(), dbPath)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
@@ -74,19 +76,23 @@ func newTestRouterWithAuth(t *testing.T, authSvc AuthService) http.Handler {
 	budgetRepo := sqlite.NewBudgetRepository(db)
 	accountSvc := account.NewService(sqlite.NewAccountRepository(db), expenseRepo, currencySvc)
 	exchangeSvc := exchange.NewService(sqlite.NewRateRepository(db), sqlite.NewExchangeRepository(db), categorySvc, accountSvc, currencySvc)
+	summarySvc := summary.NewService(incomeRepo, expenseRepo, balanceRepo, categoryRepo, budgetRepo)
+	settingsSvc := settings.NewService(sqlite.NewSettingsRepository(db), currencySvc)
 	return NewRouter(Services{
 		Auth:       authSvc,
 		Categories: categorySvc,
 		Incomes:    income.NewService(incomeRepo, categorySvc, currencySvc),
 		Balances:   balance.NewService(balanceRepo, currencySvc),
-		Summaries:  summary.NewService(incomeRepo, expenseRepo, balanceRepo, categoryRepo, budgetRepo, sqlite.NewPeriodBounds(db)),
+		Summaries:  summarySvc,
 		Budgets:    budget.NewService(budgetRepo, categorySvc, currencySvc),
 		Expenses:   expense.NewService(expenseRepo, categorySvc, accountSvc, currencySvc),
 		Rates:      exchangeSvc,
 		Exchanges:  exchangeSvc,
 		Accounts:   accountSvc,
 		Currencies: currencySvc,
-		Settings:   settings.NewService(sqlite.NewSettingsRepository(db), currencySvc),
+		Settings:   settingsSvc,
+		Rollover:   rollover.NewService(summarySvc, settingsSvc, sqlite.NewRolloverRepository(db)),
+		Backups:    sqlite.NewBackup(db, dbPath),
 	}, quiet)
 }
 

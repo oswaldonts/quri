@@ -34,7 +34,7 @@ type SettingsOutput struct {
 type UpdateSettingsInput struct {
 	Body struct {
 		DefaultCurrency *string `json:"default_currency,omitempty" pattern:"^([A-Za-z]{3})?$" doc:"A registered currency; empty clears it."`
-		ClosedThrough   *string `json:"closed_through,omitempty" pattern:"^([0-9]{4}-(0[1-9]|1[0-2]))?$" doc:"Closes the month: the period just finished (YYYY-MM). Empty reopens."`
+		ClosedThrough   *string `json:"closed_through,omitempty" pattern:"^([0-9]{4}-(0[1-9]|1[0-2]))?$" doc:"Only moves the marker. To close a month use POST /periods/{period}/close, which also carries the leftover into the next one; to reopen, POST /periods/{period}/reopen."`
 	}
 }
 

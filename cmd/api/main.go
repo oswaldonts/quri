@@ -48,7 +48,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer db.Close()
 
-	handler, err := app.New(db, authService, logger, app.Options{})
+	handler, err := app.New(db, authService, logger, app.Options{DBPath: dbPath})
 	if err != nil {
 		return err
 	}
