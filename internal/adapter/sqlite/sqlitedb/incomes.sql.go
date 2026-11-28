@@ -10,6 +10,15 @@ import (
 	"database/sql"
 )
 
+const deleteCarryIncomes = `-- name: DeleteCarryIncomes :exec
+DELETE FROM incomes WHERE carried_from = ?
+`
+
+func (q *Queries) DeleteCarryIncomes(ctx context.Context, carriedFrom sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deleteCarryIncomes, carriedFrom)
+	return err
+}
+
 const deleteIncome = `-- name: DeleteIncome :execrows
 DELETE FROM incomes WHERE id = ?
 `
@@ -23,7 +32,7 @@ func (q *Queries) DeleteIncome(ctx context.Context, id string) (int64, error) {
 }
 
 const getIncome = `-- name: GetIncome :one
-SELECT id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status
+SELECT id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status, carried_from, exchange_gain
 FROM incomes
 WHERE id = ?
 `
@@ -42,26 +51,30 @@ func (q *Queries) GetIncome(ctx context.Context, id string) (Income, error) {
 		&i.CreatedAt,
 		&i.CategoryID,
 		&i.Status,
+		&i.CarriedFrom,
+		&i.ExchangeGain,
 	)
 	return i, err
 }
 
 const insertIncome = `-- name: InsertIncome :exec
-INSERT INTO incomes (id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO incomes (id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status, carried_from, exchange_gain)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertIncomeParams struct {
-	ID          string
-	Period      string
-	Currency    string
-	AmountMinor int64
-	Kind        string
-	Description string
-	ReceivedOn  string
-	CreatedAt   string
-	CategoryID  sql.NullString
-	Status      string
+	ID           string
+	Period       string
+	Currency     string
+	AmountMinor  int64
+	Kind         string
+	Description  string
+	ReceivedOn   string
+	CreatedAt    string
+	CategoryID   sql.NullString
+	Status       string
+	CarriedFrom  sql.NullString
+	ExchangeGain int64
 }
 
 func (q *Queries) InsertIncome(ctx context.Context, arg InsertIncomeParams) error {
@@ -76,12 +89,14 @@ func (q *Queries) InsertIncome(ctx context.Context, arg InsertIncomeParams) erro
 		arg.CreatedAt,
 		arg.CategoryID,
 		arg.Status,
+		arg.CarriedFrom,
+		arg.ExchangeGain,
 	)
 	return err
 }
 
 const listIncomesByPeriod = `-- name: ListIncomesByPeriod :many
-SELECT id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status
+SELECT id, period, currency, amount_minor, kind, description, received_on, created_at, category_id, status, carried_from, exchange_gain
 FROM incomes
 WHERE period = ?
 ORDER BY received_on, created_at
@@ -107,6 +122,8 @@ func (q *Queries) ListIncomesByPeriod(ctx context.Context, period string) ([]Inc
 			&i.CreatedAt,
 			&i.CategoryID,
 			&i.Status,
+			&i.CarriedFrom,
+			&i.ExchangeGain,
 		); err != nil {
 			return nil, err
 		}
@@ -123,19 +140,20 @@ func (q *Queries) ListIncomesByPeriod(ctx context.Context, period string) ([]Inc
 
 const updateIncome = `-- name: UpdateIncome :execrows
 UPDATE incomes
-SET currency = ?, amount_minor = ?, kind = ?, description = ?, received_on = ?, category_id = ?, status = ?
+SET currency = ?, amount_minor = ?, kind = ?, description = ?, received_on = ?, category_id = ?, status = ?, exchange_gain = ?
 WHERE id = ?
 `
 
 type UpdateIncomeParams struct {
-	Currency    string
-	AmountMinor int64
-	Kind        string
-	Description string
-	ReceivedOn  string
-	CategoryID  sql.NullString
-	Status      string
-	ID          string
+	Currency     string
+	AmountMinor  int64
+	Kind         string
+	Description  string
+	ReceivedOn   string
+	CategoryID   sql.NullString
+	Status       string
+	ExchangeGain int64
+	ID           string
 }
 
 func (q *Queries) UpdateIncome(ctx context.Context, arg UpdateIncomeParams) (int64, error) {
@@ -147,6 +165,7 @@ func (q *Queries) UpdateIncome(ctx context.Context, arg UpdateIncomeParams) (int
 		arg.ReceivedOn,
 		arg.CategoryID,
 		arg.Status,
+		arg.ExchangeGain,
 		arg.ID,
 	)
 	if err != nil {

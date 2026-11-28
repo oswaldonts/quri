@@ -195,3 +195,47 @@ func TestRateRepositoryDelete(t *testing.T) {
 		t.Errorf("second DeleteRate: err = %v, want %v", err, exchange.ErrRateNotFound)
 	}
 }
+
+func TestRateRepositoryFindsLatestEarlierRate(t *testing.T) {
+	ctx := context.Background()
+	repo := NewRateRepository(openTestDB(t))
+	rate, _ := money.ParseRate("3.25")
+	_ = repo.SaveRate(ctx, exchange.PeriodRate{Period: july, From: money.USD, To: money.PEN, Rate: rate, UpdatedAt: now})
+
+	next, _ := period.Parse("2026-09")
+	got, err := repo.FindRate(ctx, next, money.USD, money.PEN)
+	if err != nil || got.Period != july {
+		t.Fatalf("FindRate = %+v, err = %v; want the rate of july", got, err)
+	}
+	before, _ := period.Parse("2026-06")
+	if _, err := repo.FindRate(ctx, before, money.USD, money.PEN); !errors.Is(err, exchange.ErrRateNotFound) {
+		t.Errorf("before the first rate: err = %v, want %v", err, exchange.ErrRateNotFound)
+	}
+}
+
+func TestExchangeGainIncomeRoundTrip(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	repo := NewIncomeRepository(db)
+	now := time.Now().UTC()
+
+	gain := income.Income{
+		ID: "gain-1", Period: july, Amount: mustMoney(t, "38", money.PEN), Kind: income.KindExchangeGain,
+		Description: "Mejor tasa", ReceivedOn: now, Status: "confirmed", CreatedAt: now,
+	}
+	if err := repo.Save(ctx, gain); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := repo.Get(ctx, "gain-1")
+	if err != nil || got.Kind != income.KindExchangeGain {
+		t.Fatalf("Get = %+v, err = %v; want kind exchange_gain", got, err)
+	}
+
+	gain.Kind = income.KindExtra
+	if err := repo.Update(ctx, gain); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got, _ = repo.Get(ctx, "gain-1"); got.Kind != income.KindExtra {
+		t.Errorf("kind after update = %s, want extra", got.Kind)
+	}
+}

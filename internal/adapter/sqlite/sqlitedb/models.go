@@ -89,16 +89,18 @@ type ExpenseTag struct {
 }
 
 type Income struct {
-	ID          string
-	Period      string
-	Currency    string
-	AmountMinor int64
-	Kind        string
-	Description string
-	ReceivedOn  string
-	CreatedAt   string
-	CategoryID  sql.NullString
-	Status      string
+	ID           string
+	Period       string
+	Currency     string
+	AmountMinor  int64
+	Kind         string
+	Description  string
+	ReceivedOn   string
+	CreatedAt    string
+	CategoryID   sql.NullString
+	Status       string
+	CarriedFrom  sql.NullString
+	ExchangeGain int64
 }
 
 type PeriodCategory struct {

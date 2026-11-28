@@ -155,6 +155,9 @@ func (s *Service) editable(ctx context.Context, periodStr, id string) (Income, e
 	if inc.Kind == KindExchange {
 		return Income{}, fmt.Errorf("%w: delete the exchange instead", ErrManagedByExchange)
 	}
+	if inc.CarriedFrom != "" {
+		return Income{}, fmt.Errorf("%w: reopen %s instead", ErrManagedByClose, inc.CarriedFrom)
+	}
 	return inc, nil
 }
 

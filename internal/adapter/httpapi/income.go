@@ -25,7 +25,7 @@ type UpdateIncomeInput struct {
 	Body struct {
 		Currency    *CurrencyCode `json:"currency,omitempty"`
 		Amount      *string       `json:"amount,omitempty" pattern:"^[0-9]{1,13}(\\.[0-9]{1,2})?$"`
-		Kind        *string       `json:"kind,omitempty" enum:"salary,extra"`
+		Kind        *string       `json:"kind,omitempty" enum:"salary,extra,exchange_gain"`
 		Description *string       `json:"description,omitempty" maxLength:"200"`
 		ReceivedOn  *string       `json:"received_on,omitempty" format:"date"`
 		CategoryID  *string       `json:"category_id,omitempty" doc:"Contribution category; an empty string removes it."`
@@ -39,7 +39,7 @@ type RegisterIncomeInput struct {
 	Body struct {
 		Currency    CurrencyCode `json:"currency"`
 		Amount      string       `json:"amount" pattern:"^[0-9]{1,13}(\\.[0-9]{1,2})?$" example:"1330.00" doc:"Decimal string with up to 2 decimal places."`
-		Kind        string       `json:"kind" enum:"salary,extra" doc:"Exchange incomes are created by POST /periods/{period}/exchanges."`
+		Kind        string       `json:"kind" enum:"salary,extra,exchange_gain" doc:"exchange_gain is what exchanges returned over the rate (a better rate than the period's): the user types the total received and the client sends the difference as amount. Exchange incomes are created by POST /periods/{period}/exchanges."`
 		Description string       `json:"description,omitempty" maxLength:"200" example:"Sueldo julio"`
 		ReceivedOn  string       `json:"received_on" format:"date" example:"2026-07-31"`
 		Status      string       `json:"status,omitempty" enum:"planned,confirmed" doc:"planned: expected, not happened yet (only counts in view=projected). confirmed (default): happened."`
@@ -53,9 +53,10 @@ type Income struct {
 	Period      string    `json:"period" example:"2026-07"`
 	Currency    string    `json:"currency" example:"USD"`
 	Amount      string    `json:"amount" example:"1330.00"`
-	Kind        string    `json:"kind" enum:"salary,extra,exchange"`
+	Kind        string    `json:"kind" enum:"salary,extra,exchange,exchange_gain"`
 	CategoryID  string    `json:"category_id,omitempty" doc:"Set when an extra income is contributed to a category."`
 	Status      string    `json:"status" enum:"planned,confirmed"`
+	CarriedFrom string    `json:"carried_from,omitempty" example:"2026-06" doc:"Set when this extra is what that closed period left over. It can't be edited or deleted: reopen the period instead."`
 	Description string    `json:"description"`
 	ReceivedOn  string    `json:"received_on" format:"date" example:"2026-07-31"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -86,6 +87,7 @@ func toIncome(in income.Income) Income {
 		Kind:        string(in.Kind),
 		CategoryID:  in.CategoryID,
 		Status:      string(in.Status),
+		CarriedFrom: in.CarriedFrom,
 		Description: in.Description,
 		ReceivedOn:  in.ReceivedOn.Format(time.DateOnly),
 		CreatedAt:   in.CreatedAt,
@@ -98,8 +100,8 @@ func registerIncomes(api huma.API, incomes IncomeService) {
 		Method:      http.MethodPost,
 		Path:        "/periods/{period}/incomes",
 		Summary:     "Register an income",
-		Description: "Registers money received for the period (salary or extra). An extra income may be " +
-			"contributed to a category (category_id), e.g. an exchange gain assigned to a loan.",
+		Description: "Registers money received for the period (salary, extra or exchange_gain). An extra income may be " +
+			"contributed to a category (category_id), e.g. a gift assigned to a loan.",
 		Tags:          []string{tagIncomes},
 		DefaultStatus: http.StatusCreated,
 		Errors:        []int{http.StatusUnprocessableEntity},

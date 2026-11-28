@@ -50,18 +50,43 @@ func (r *IncomeRepository) ListByPeriod(ctx context.Context, p period.Period) ([
 }
 
 // insertIncome is shared with ExchangeRepository, which inserts inside a transaction.
+// An exchange gain is stored as an extra with its flag set: the kind column can't take a new value
+// without rebuilding the table.
+func storedKind(k income.Kind) string {
+	if k == income.KindExchangeGain {
+		return string(income.KindExtra)
+	}
+	return string(k)
+}
+
+func exchangeGainFlag(k income.Kind) int64 {
+	if k == income.KindExchangeGain {
+		return 1
+	}
+	return 0
+}
+
+func incomeKind(stored string, exchangeGain int64) income.Kind {
+	if exchangeGain != 0 {
+		return income.KindExchangeGain
+	}
+	return income.Kind(stored)
+}
+
 func insertIncome(ctx context.Context, q *sqlitedb.Queries, in income.Income) error {
 	return q.InsertIncome(ctx, sqlitedb.InsertIncomeParams{
-		ID:          in.ID,
-		Period:      in.Period.String(),
-		Currency:    string(in.Amount.Currency()),
-		AmountMinor: in.Amount.Amount(),
-		Kind:        string(in.Kind),
-		Description: in.Description,
-		ReceivedOn:  in.ReceivedOn.Format(time.DateOnly),
-		CreatedAt:   formatTime(in.CreatedAt),
-		CategoryID:  sql.NullString{String: in.CategoryID, Valid: in.CategoryID != ""},
-		Status:      storedStatus(in.Status),
+		ID:           in.ID,
+		Period:       in.Period.String(),
+		Currency:     string(in.Amount.Currency()),
+		AmountMinor:  in.Amount.Amount(),
+		Kind:         storedKind(in.Kind),
+		Description:  in.Description,
+		ReceivedOn:   in.ReceivedOn.Format(time.DateOnly),
+		CreatedAt:    formatTime(in.CreatedAt),
+		CategoryID:   sql.NullString{String: in.CategoryID, Valid: in.CategoryID != ""},
+		Status:       storedStatus(in.Status),
+		CarriedFrom:  sql.NullString{String: in.CarriedFrom, Valid: in.CarriedFrom != ""},
+		ExchangeGain: exchangeGainFlag(in.Kind),
 	})
 }
 
@@ -90,9 +115,10 @@ func toIncome(row sqlitedb.Income) (income.Income, error) {
 		ID:          row.ID,
 		Period:      p,
 		Amount:      amount,
-		Kind:        income.Kind(row.Kind),
+		Kind:        incomeKind(row.Kind, row.ExchangeGain),
 		CategoryID:  row.CategoryID.String, // "" when NULL
 		Status:      status.Status(row.Status),
+		CarriedFrom: row.CarriedFrom.String,
 		Description: row.Description,
 		ReceivedOn:  receivedOn,
 		CreatedAt:   createdAt,
@@ -114,14 +140,15 @@ func (r *IncomeRepository) Get(ctx context.Context, id string) (income.Income, e
 // Update replaces the editable fields of an income.
 func (r *IncomeRepository) Update(ctx context.Context, in income.Income) error {
 	n, err := r.q.UpdateIncome(ctx, sqlitedb.UpdateIncomeParams{
-		Currency:    string(in.Amount.Currency()),
-		AmountMinor: in.Amount.Amount(),
-		Kind:        string(in.Kind),
-		Description: in.Description,
-		ReceivedOn:  in.ReceivedOn.Format(time.DateOnly),
-		CategoryID:  sql.NullString{String: in.CategoryID, Valid: in.CategoryID != ""},
-		Status:      storedStatus(in.Status),
-		ID:          in.ID,
+		Currency:     string(in.Amount.Currency()),
+		AmountMinor:  in.Amount.Amount(),
+		Kind:         storedKind(in.Kind),
+		Description:  in.Description,
+		ReceivedOn:   in.ReceivedOn.Format(time.DateOnly),
+		CategoryID:   sql.NullString{String: in.CategoryID, Valid: in.CategoryID != ""},
+		Status:       storedStatus(in.Status),
+		ExchangeGain: exchangeGainFlag(in.Kind),
+		ID:           in.ID,
 	})
 	return notFoundIfNone(n, err, income.ErrNotFound, in.ID)
 }
