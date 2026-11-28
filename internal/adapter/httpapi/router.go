@@ -45,6 +45,9 @@ type Services struct {
 	Accounts   AccountService
 	Currencies CurrencyService
 	Settings   SettingsService
+	Rollover   RolloverService
+	// Backups is optional: nil leaves out the backup routes (the desktop app has its own dialogs).
+	Backups BackupService
 
 	// NoAuth serves everything without a session and registers no login routes. Only for a build
 	// that opens no network port (the desktop app), where the machine's user is the operator.
@@ -86,6 +89,10 @@ func NewRouter(s Services, logger *slog.Logger) http.Handler {
 	registerAccounts(api, s.Accounts)
 	registerCurrencies(api, s.Currencies)
 	registerSettings(api, s.Settings)
+	registerRollover(api, s.Rollover)
+	if s.Backups != nil {
+		registerBackup(api, s.Backups)
+	}
 
 	return r
 }
@@ -114,7 +121,9 @@ func newConfig() huma.Config {
 		{Name: tagRates, Description: "Exchange rate chosen for each period and currency pair."},
 		{Name: tagExchanges, Description: "Currency conversions made with the period rate."},
 		{Name: tagSettings, Description: "Preferences of the installation, e.g. in which month the money earned is spent."},
+		{Name: tagRollover, Description: "Closing a month: what it leaves over becomes an extra income of the next one."},
 		{Name: tagCurrencies, Description: "The currencies amounts can be in. Managed by the user: add the ones you use."},
+		{Name: tagBackup, Description: "Export the whole database as one file and restore it from another: moves the data between installations."},
 		{Name: tagAccounts, Description: "Where the money is: the cash on hand and the bank accounts. Balances are typed by hand and go down with the expenses charged to each account."},
 	}
 	return config
@@ -122,6 +131,7 @@ func newConfig() huma.Config {
 
 const (
 	tagSystem     = "System"
+	tagBackup     = "Backup"
 	tagAuth       = "Auth"
 	tagCategories = "Categories"
 	tagIncomes    = "Incomes"
@@ -134,4 +144,5 @@ const (
 	tagAccounts   = "Accounts"
 	tagCurrencies = "Currencies"
 	tagSettings   = "Settings"
+	tagRollover   = "Rollover"
 )
