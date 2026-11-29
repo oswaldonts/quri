@@ -7,7 +7,8 @@
   import { formatMoney, isNegative, isZero, parseAmount, parseSigned, subtractAmounts, sumAmounts, type Currency } from './money'
 
   // available is the Disponible without the cash: the money that should be in the bank accounts.
-  let { currency, available, refresh, onchange }: {
+  let { period, currency, available, refresh, onchange }: {
+    period: string
     currency: Currency
     available: string
     refresh: number
@@ -25,7 +26,8 @@
   let loadError = $state('')
 
   let transfers = $state<Schemas['Transfer'][]>([])
-  const moves = $derived(transfers.filter((t) => t.amount.currency === currency))
+  // Transfers have no period: those dated before the live month belong to a month already closed.
+  const moves = $derived(transfers.filter((t) => t.amount.currency === currency && t.transferred_on.slice(0, 7) >= period))
   const accountName = (id: string) => all.find((a) => a.id === id)?.name ?? ''
   let moving = $state(false)
   let moveFrom = $state('')

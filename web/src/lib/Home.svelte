@@ -435,6 +435,7 @@
     <div class="view" hidden={view === 'reports'}>
       {#if mode === 'current'}
         <Accounts
+          {period}
           currency={sheet}
           available={withoutCash(summary?.currencies?.find((x) => x.currency === sheet)?.available ?? '0.00')}
           refresh={version}
