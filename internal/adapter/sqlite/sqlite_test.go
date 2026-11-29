@@ -153,7 +153,7 @@ func TestExchangeRepositorySave(t *testing.T) {
 	repo := NewExchangeRepository(db)
 
 	ex, inc, out := testExchange(t, "ex-1", "inc-1")
-	if err := repo.Save(context.Background(), ex, inc, out); err != nil {
+	if err := repo.Save(context.Background(), ex, inc, out, nil); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if count(t, db, "exchanges") != 1 || count(t, db, "incomes") != 1 || count(t, db, "expenses") != 1 {
@@ -167,14 +167,14 @@ func TestExchangeRepositorySaveIsAtomic(t *testing.T) {
 	repo := NewExchangeRepository(db)
 
 	first, firstIncome, firstExpense := testExchange(t, "ex-1", "inc-1")
-	if err := repo.Save(context.Background(), first, firstIncome, firstExpense); err != nil {
+	if err := repo.Save(context.Background(), first, firstIncome, firstExpense, nil); err != nil {
 		t.Fatalf("first Save: %v", err)
 	}
 
 	// Same exchange ID, new income: the income insert succeeds, the exchange insert
 	// fails, and the transaction must roll the income back.
 	dup, newIncome, newExpense := testExchange(t, "ex-1", "inc-2")
-	if err := repo.Save(context.Background(), dup, newIncome, newExpense); err == nil {
+	if err := repo.Save(context.Background(), dup, newIncome, newExpense, nil); err == nil {
 		t.Fatal("saving a duplicated exchange ID must fail")
 	}
 	if got := count(t, db, "incomes"); got != 1 {

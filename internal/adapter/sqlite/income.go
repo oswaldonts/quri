@@ -139,7 +139,11 @@ func (r *IncomeRepository) Get(ctx context.Context, id string) (income.Income, e
 
 // Update replaces the editable fields of an income.
 func (r *IncomeRepository) Update(ctx context.Context, in income.Income) error {
-	n, err := r.q.UpdateIncome(ctx, sqlitedb.UpdateIncomeParams{
+	return updateIncome(ctx, r.q, in)
+}
+
+func updateIncome(ctx context.Context, q *sqlitedb.Queries, in income.Income) error {
+	n, err := q.UpdateIncome(ctx, sqlitedb.UpdateIncomeParams{
 		Currency:     string(in.Amount.Currency()),
 		AmountMinor:  in.Amount.Amount(),
 		Kind:         storedKind(in.Kind),

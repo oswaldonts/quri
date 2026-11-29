@@ -191,7 +191,7 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 }
 
 const listConfirmedExchangeCreditsByAccount = `-- name: ListConfirmedExchangeCreditsByAccount :many
-SELECT to_amount_minor AS amount_minor, created_at
+SELECT to_amount_minor + gain_minor AS amount_minor, COALESCE(confirmed_at, created_at) AS created_at
 FROM exchanges
 WHERE to_account_id = ? AND status = 'confirmed'
 `
@@ -225,7 +225,7 @@ func (q *Queries) ListConfirmedExchangeCreditsByAccount(ctx context.Context, toA
 }
 
 const listConfirmedExpensesByAccount = `-- name: ListConfirmedExpensesByAccount :many
-SELECT amount_minor, created_at
+SELECT amount_minor, COALESCE(confirmed_at, created_at) AS created_at
 FROM expenses
 WHERE account_id = ? AND status = 'confirmed' AND disabled = 0
 `

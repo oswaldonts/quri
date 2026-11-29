@@ -325,3 +325,19 @@ func TestListStatusFilter(t *testing.T) {
 type anyCurrency struct{}
 
 func (anyCurrency) Require(context.Context, money.Currency) error { return nil }
+
+func TestExchangeGainCannotBeManaged(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeRepo{saved: []Income{{ID: "gain", Period: mustPeriod(t, "2026-07"), Kind: KindExchangeGain}}}
+	svc := newTestService(repo)
+	if _, err := svc.Update(ctx, "2026-07", "gain", UpdateInput{}); !errors.Is(err, ErrManagedByExchange) {
+		t.Errorf("update: err = %v, want %v", err, ErrManagedByExchange)
+	}
+	if err := svc.Delete(ctx, "2026-07", "gain"); !errors.Is(err, ErrManagedByExchange) {
+		t.Errorf("delete: err = %v, want %v", err, ErrManagedByExchange)
+	}
+	_, err := svc.Register(ctx, RegisterInput{Period: "2026-07", Currency: "PEN", Amount: "1", Kind: "exchange_gain", ReceivedOn: "2026-07-01"})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("register by hand: err = %v, want %v", err, ErrInvalidInput)
+	}
+}

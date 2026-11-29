@@ -32,6 +32,7 @@ type UpdateExchangeInput struct {
 	EntryParams
 	Body struct {
 		Amount      *string `json:"amount,omitempty" pattern:"^[0-9]{1,13}(\\.[0-9]{1,2})?$" doc:"Source amount; the target is recomputed with the exchange's own rate."`
+		Received    *string `json:"received,omitempty" doc:"Amount really received in the target currency; the part above the rate becomes an extra income. Empty removes it."`
 		Description *string `json:"description,omitempty" maxLength:"200"`
 		ExchangedOn *string `json:"exchanged_on,omitempty" format:"date"`
 		Status      *string `json:"status,omitempty" enum:"planned,confirmed" doc:"Set confirmed when a planned entry happens; amount and date can be corrected in the same request."`
@@ -101,6 +102,7 @@ type RegisterExchangeInput struct {
 		From        CurrencyCode `json:"from" doc:"Source currency (spent)."`
 		To          CurrencyCode `json:"to" doc:"Target currency (received)."`
 		Amount      string       `json:"amount" pattern:"^[0-9]{1,13}(\\.[0-9]{1,2})?$" example:"1096.00" doc:"Amount spent in the source currency."`
+		Received    string       `json:"received,omitempty" pattern:"^[0-9]{1,13}(\\.[0-9]{1,2})?$" example:"2700.00" doc:"Amount really received in the target currency. When it exceeds amount × rate, the difference is registered as an extra income (extra de cambio)."`
 		Description string       `json:"description,omitempty" maxLength:"200" example:"Casa de cambio"`
 		ExchangedOn string       `json:"exchanged_on" format:"date" example:"2026-08-01"`
 		Status      string       `json:"status,omitempty" enum:"planned,confirmed" doc:"planned: expected, not happened yet (only counts in view=projected). confirmed (default): happened."`
@@ -116,6 +118,8 @@ type Exchange struct {
 	Period      string    `json:"period" example:"2026-07"`
 	From        Money     `json:"from"`
 	To          Money     `json:"to" doc:"What the rate gives (amount × rate)."`
+	Gain        Money     `json:"gain" doc:"What was received above the rate; zero when nothing extra."`
+	Received    Money     `json:"received" doc:"What was really received (to + gain)."`
 	Rate        string    `json:"rate" example:"3.25"`
 	Description string    `json:"description"`
 	ExchangedOn string    `json:"exchanged_on" format:"date" example:"2026-08-01"`
@@ -133,7 +137,10 @@ type ExchangeOutput struct {
 }
 
 func toExchange(e exchange.Exchange) Exchange {
+	received, _ := e.To.Add(e.Gain)
 	return Exchange{
+		Gain:        toMoney(e.Gain),
+		Received:    toMoney(received),
 		ID:          e.ID,
 		Period:      e.Period.String(),
 		From:        toMoney(e.From),
@@ -233,6 +240,7 @@ func registerExchanges(api huma.API, exchanges ExchangeService) {
 	}, func(ctx context.Context, in *UpdateExchangeInput) (*ExchangeOutput, error) {
 		ex, err := exchanges.Update(ctx, in.Period, in.ID, exchange.UpdateInput{
 			Amount:      in.Body.Amount,
+			Received:    in.Body.Received,
 			Description: in.Body.Description,
 			ExchangedOn: in.Body.ExchangedOn,
 			Status:      in.Body.Status,
@@ -271,6 +279,7 @@ func registerExchanges(api huma.API, exchanges ExchangeService) {
 		ex, err := exchanges.Register(ctx, exchange.RegisterInput{
 			PairInput:   exchange.PairInput{Period: in.Period, From: string(in.Body.From), To: string(in.Body.To)},
 			Amount:      in.Body.Amount,
+			Received:    in.Body.Received,
 			Description: in.Body.Description,
 			ExchangedOn: in.Body.ExchangedOn,
 			Status:      in.Body.Status,

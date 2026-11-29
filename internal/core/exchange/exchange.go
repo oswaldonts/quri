@@ -45,6 +45,10 @@ type Exchange struct {
 	Description string
 	ExchangedOn time.Time
 	IncomeID    string // income created in the target currency
+	// Gain is what the money really received exceeds To (zero when nothing extra), and GainIncomeID
+	// the extra income created for it ("" when none).
+	Gain         money.Money
+	GainIncomeID string
 	// FromAccountID is the account the source money comes out of, ToAccountID the one that receives
 	// the converted amount ("" when not tracked).
 	FromAccountID string

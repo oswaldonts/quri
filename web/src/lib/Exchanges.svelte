@@ -7,7 +7,7 @@
   import { api, connectionError, failureMessage, type Schemas } from './api'
   import { today } from './dates'
   import { currencies } from './currencies.svelte'
-  import { convert, formatMoney, parseAmount, parseRate, type Currency } from './money'
+  import { compareAmounts, convert, formatMoney, parseAmount, parseRate, subtractAmounts, type Currency } from './money'
 
   // currency is the open sheet: the list shows the exchanges that touch it, and the form
   // starts as "give this currency".
@@ -50,6 +50,7 @@
     })
   })
   let amount = $state('')
+  let receivedAmount = $state('')
   let exchangedOn = $state(today())
   let description = $state('')
   let planned = $state(false)
@@ -74,6 +75,13 @@
   const parsedAmount = $derived(parseAmount(amount))
   const editing = $derived(all.find((e) => e.id === editingId))
   const received = $derived(parsedAmount && rate ? convert(parsedAmount, rate) : null)
+  const parsedReceived = $derived(receivedAmount.trim() ? parseAmount(receivedAmount) : null)
+  // What the market gave above the registered rate, and the rate it really was (4 decimals).
+  const expected = $derived(editing && parsedAmount ? convert(parsedAmount, editing.rate) : received)
+  const gain = $derived(parsedReceived && expected && compareAmounts(parsedReceived, expected) > 0 ? subtractAmounts(parsedReceived, expected) : null)
+  const realRate = $derived(
+    gain && parsedAmount && parsedReceived ? (Math.floor((Number(parsedReceived) / Number(parsedAmount)) * 10000) / 10000).toString() : '',
+  )
 
   $effect(() => {
     void refresh
@@ -161,6 +169,10 @@
       formError = 'Monto inválido: usa números con hasta 2 decimales.'
       return
     }
+    if (receivedAmount.trim() && !parsedReceived) {
+      formError = 'Monto que recibes inválido: usa números con hasta 2 decimales.'
+      return
+    }
     busy = true
     try {
       const fields = {
@@ -174,9 +186,12 @@
       const { data, error, response } = editingId
         ? await api.PATCH('/periods/{period}/exchanges/{id}', {
             params: { path: { period, id: editingId } },
-            body: fields,
+            body: { ...fields, received: parsedReceived ?? '' },
           })
-        : await api.POST('/periods/{period}/exchanges', { params: { path: { period } }, body: { ...fields, from, to } })
+        : await api.POST('/periods/{period}/exchanges', {
+            params: { path: { period } },
+            body: { ...fields, from, to, ...(parsedReceived ? { received: parsedReceived } : {}) },
+          })
       if (error) {
         formError = failureMessage(response, error)
         return
@@ -184,6 +199,7 @@
       markSaved(data?.id ?? editingId)
       if (editingId) cancel()
       amount = ''
+      receivedAmount = ''
       description = ''
       if (!editingId) {
         fromAccountId = ''
@@ -197,11 +213,14 @@
     }
   }
 
+  const isZeroAmount = (a: string) => Number(a) === 0
+
   async function edit(exchange: Schemas['Exchange']) {
     editingId = exchange.id
     from = exchange.from.currency as Currency
     to = exchange.to.currency as Currency
     amount = exchange.from.amount
+    receivedAmount = isZeroAmount(exchange.gain.amount) ? '' : exchange.received.amount
     exchangedOn = exchange.exchanged_on
     description = exchange.description
     planned = exchange.status === 'planned'
@@ -217,6 +236,7 @@
     editingId = ''
     open = false
     amount = ''
+    receivedAmount = ''
     description = ''
     fromAccountId = ''
     toAccountId = ''
@@ -264,10 +284,6 @@
   {#if open}
     <form class="entry-form" onsubmit={submit} bind:this={formEl}>
       <div class="row wide">
-        <label class="grow">
-          Descripción
-          <input bind:value={description} maxlength="200" placeholder="Casa de cambio" />
-        </label>
         <label>
           Das
           <Select bind:value={from} disabled={!!editingId} options={currencies.codes.map((c) => ({ value: c, label: c }))} />
@@ -281,10 +297,23 @@
           <input bind:value={amount} inputmode="decimal" placeholder="0.00" required />
         </label>
         <label>
+          Monto que recibes
+          <input bind:value={receivedAmount} inputmode="decimal" placeholder={expected ?? '0.00'} />
+        </label>
+        <label>
           Fecha
           <DatePicker bind:value={exchangedOn} />
         </label>
+        <label class="small">
+          Descripción
+          <input bind:value={description} maxlength="200" />
+        </label>
       </div>
+      {#if gain}
+        <p class="wide" role="status">
+          Extra de cambio: <strong>{formatMoney(gain, to)}</strong> <span class="muted">(tasa real {realRate})</span>
+        </p>
+      {/if}
 
       <div class="row wide">
         <label>
@@ -380,11 +409,12 @@
             <td>
               1 {e.from.currency} = {e.rate} {e.to.currency}{e.description ? ` · ${e.description}` : ''}
               {#if e.status === 'planned'}<span class="badge warn">Planeado</span>{/if}
+              {#if !isZeroAmount(e.gain.amount)}<span class="badge lime">Extra {formatMoney(e.gain.amount, e.gain.currency)}</span>{/if}
               {#if e.from_account_id}<span class="badge">− {accountName(e.from_account_id)}</span>{/if}
               {#if e.to_account_id}<span class="badge">+ {accountName(e.to_account_id)}</span>{/if}
             </td>
             <td class="num">{formatMoney(e.from.amount, e.from.currency)}</td>
-            <td class="num">{formatMoney(e.to.amount, e.to.currency)}</td>
+            <td class="num">{formatMoney(e.received.amount, e.received.currency)}</td>
             <td class="num">
               {#if e.status === 'planned'}
                 <button class="link neutral" aria-label="Confirmar cambio" onclick={() => confirmExchange(e)}>Confirmar</button>

@@ -6,7 +6,7 @@
   import { tick } from 'svelte'
   import { api, apiErrorMessage, connectionError, failureMessage, type Schemas } from './api'
   import { today } from './dates'
-  import { compareAmounts, formatMoney, isZero, parseAmount, subtractAmounts, sumAmounts, type Currency } from './money'
+  import { formatMoney, parseAmount, type Currency } from './money'
 
   // refresh changes whenever any panel saved something, so every list reloads.
   let { period, currency, planning, refresh, onchange }: {
@@ -24,7 +24,7 @@
   let loadError = $state('')
 
   let open = $state(false)
-  let kind = $state<'salary' | 'extra' | 'exchange_gain'>('salary')
+  let kind = $state<'salary' | 'extra'>('salary')
   let amount = $state('')
   let receivedOn = $state(today())
   let description = $state('')
@@ -72,33 +72,13 @@
     if (savedId && all.some((x) => x.id === savedId)) revealRow(savedId)
   })
 
-  // What the month's exchanges already gave in this currency (by rate) plus the exchange gains
-  // registered before: the total received minus this is the new gain.
-  const exchangedSoFar = $derived(
-    sumAmounts(
-      incomes
-        .filter((i) => i.id !== editingId && (i.kind === 'exchange' || i.kind === 'exchange_gain') && (planned || i.status === 'confirmed'))
-        .map((i) => i.amount),
-    ),
-  )
-  const typedTotal = $derived(parseAmount(amount))
-  const gain = $derived(typedTotal ? subtractAmounts(typedTotal, exchangedSoFar) : null)
-  const gainUsable = $derived(gain !== null && compareAmounts(gain, '0') > 0)
-
   async function submit(event: SubmitEvent) {
     event.preventDefault()
     formError = ''
-    let parsed = parseAmount(amount)
+    const parsed = parseAmount(amount)
     if (!parsed) {
       formError = 'Monto inválido: usa números con hasta 2 decimales.'
       return
-    }
-    if (kind === 'exchange_gain') {
-      if (!gainUsable || gain === null) {
-        formError = `El total debe ser mayor que lo que ya te dieron los cambios (${formatMoney(exchangedSoFar, currency)}).`
-        return
-      }
-      parsed = gain
     }
     busy = true
     try {
@@ -136,8 +116,8 @@
 
   async function edit(income: Schemas['Income']) {
     editingId = income.id
-    kind = income.kind === 'extra' || income.kind === 'exchange_gain' ? income.kind : 'salary'
-    amount = income.kind === 'exchange_gain' ? sumAmounts([income.amount, exchangedSoFar]) : income.amount
+    kind = income.kind === 'extra' ? 'extra' : 'salary'
+    amount = income.amount
     receivedOn = income.received_on
     description = income.description
     categoryId = income.category_id ?? ''
@@ -184,7 +164,7 @@
     }
   }
 
-  const kindLabel = { salary: 'Sueldo', extra: 'Extra', exchange: 'Cambio', exchange_gain: 'Extra de cambio' }
+  const kindLabel = { salary: 'Sueldo', extra: 'Extra', exchange: 'Cambio', exchange_gain: 'Extra' }
   const categoryName = (id: string | undefined) => categories.find((c) => c.id === id)?.name ?? id
 </script>
 
@@ -206,7 +186,6 @@
             options={[
               { value: 'salary', label: 'Sueldo' },
               { value: 'extra', label: 'Extra' },
-              { value: 'exchange_gain', label: 'Extra de cambio' },
             ]}
           />
         </label>
@@ -215,7 +194,7 @@
           <input bind:value={description} maxlength="200" placeholder="Sueldo julio" />
         </label>
         <label>
-          {kind === 'exchange_gain' ? `Total que recibiste en ${currency}` : `Monto en ${currency}`}
+          Monto en {currency}
           <input bind:value={amount} inputmode="decimal" placeholder="0.00" required />
         </label>
         <label>
@@ -231,16 +210,6 @@
             options={[{ value: '', label: '— ninguna —' }, ...choosable.map((c) => ({ value: c.id, label: c.name }))]}
           />
         </label>
-      {/if}
-      {#if kind === 'exchange_gain'}
-        <p class="muted wide" role="status">
-          Los cambios del mes te dieron {formatMoney(exchangedSoFar, currency)}.
-          {#if gain !== null && !isZero(gain) && gainUsable}
-            Extra de cambio: <strong>{formatMoney(gain, currency)}</strong>
-          {:else}
-            Escribe el total que recibiste: el extra es lo que pasa de ahí.
-          {/if}
-        </p>
       {/if}
       {#if formError}<p class="error wide" role="alert">{formError}</p>{/if}
       <div class="wide actions">
@@ -277,7 +246,7 @@
             </td>
             <td class="num">{formatMoney(i.amount, i.currency)}</td>
             <td class="num">
-              {#if i.kind === 'exchange'}
+              {#if i.kind === 'exchange' || i.kind === 'exchange_gain'}
                 {#if i.status === 'planned'}<span class="muted">Se confirma en Cambios de moneda</span>{/if}
               {:else if i.carried_from}
                 <span class="muted">Se quita reabriendo el mes</span>

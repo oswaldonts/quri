@@ -63,6 +63,9 @@ type Exchange struct {
 	Status          string
 	FromAccountID   sql.NullString
 	ToAccountID     sql.NullString
+	GainMinor       int64
+	GainIncomeID    sql.NullString
+	ConfirmedAt     sql.NullString
 }
 
 type Expense struct {
@@ -81,6 +84,7 @@ type Expense struct {
 	SeriesID    sql.NullString
 	SeriesNo    sql.NullInt64
 	SeriesTotal sql.NullInt64
+	ConfirmedAt sql.NullString
 }
 
 type ExpenseTag struct {

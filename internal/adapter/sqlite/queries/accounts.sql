@@ -23,7 +23,7 @@ DELETE FROM accounts WHERE id = ?;
 
 -- Timestamps are text of variable length, so the caller compares them as times.
 -- name: ListConfirmedExpensesByAccount :many
-SELECT amount_minor, created_at
+SELECT amount_minor, COALESCE(confirmed_at, created_at) AS created_at
 FROM expenses
 WHERE account_id = ? AND status = 'confirmed' AND disabled = 0;
 
@@ -37,7 +37,7 @@ SELECT EXISTS (SELECT 1 FROM transfers WHERE from_account_id = ? OR to_account_i
 SELECT EXISTS (SELECT 1 FROM exchanges WHERE from_account_id = ? OR to_account_id = ?);
 
 -- name: ListConfirmedExchangeCreditsByAccount :many
-SELECT to_amount_minor AS amount_minor, created_at
+SELECT to_amount_minor + gain_minor AS amount_minor, COALESCE(confirmed_at, created_at) AS created_at
 FROM exchanges
 WHERE to_account_id = ? AND status = 'confirmed';
 

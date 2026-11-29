@@ -88,7 +88,7 @@ func TestExchangeListAndDelete(t *testing.T) {
 	db := openTestDB(t)
 	repo := NewExchangeRepository(db)
 	ex, inc, out := testExchange(t, "ex-1", "inc-1")
-	if err := repo.Save(ctx, ex, inc, out); err != nil {
+	if err := repo.Save(ctx, ex, inc, out, nil); err != nil {
 		t.Fatal(err)
 	}
 

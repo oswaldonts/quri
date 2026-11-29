@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,15 +37,16 @@ type RateRepository interface {
 // Repository stores exchanges.
 type Repository interface {
 	// Save stores the exchange together with the income and the expense it generates, atomically.
-	Save(ctx context.Context, e Exchange, in income.Income, out expense.Expense) error
+	Save(ctx context.Context, e Exchange, in income.Income, out expense.Expense, gain *income.Income) error
 	// Get returns ErrNotFound if no exchange has the ID.
 	Get(ctx context.Context, id string) (Exchange, error)
 	// ListByPeriod returns the exchanges of the period ordered by date.
 	ListByPeriod(ctx context.Context, p period.Period) ([]Exchange, error)
-	// Delete removes the exchange with its income, and expense, atomically.
+	// Delete removes the exchange with its incomes and expense, atomically.
 	Delete(ctx context.Context, e Exchange) error
 	// Update replaces the exchange, its income (by ID) and its expense (by exchange ID), atomically.
-	Update(ctx context.Context, e Exchange, in income.Income, out expense.Expense) error
+	// A nil gain removes the extra income the exchange had, if any.
+	Update(ctx context.Context, e Exchange, in income.Income, out expense.Expense, gain *income.Income) error
 }
 
 // Service holds the rate and exchange use cases.
@@ -135,7 +137,10 @@ func (s *Service) DeleteRate(ctx context.Context, in PairInput) error {
 // RegisterInput carries the raw values of a new exchange.
 type RegisterInput struct {
 	PairInput
-	Amount      string // amount spent in the source currency, e.g. "1096.00"
+	Amount string // amount spent in the source currency, e.g. "1096.00"
+	// Received is the amount really received in the target currency, when the market rate gave
+	// more than the registered one; the difference becomes an extra income. Optional.
+	Received    string
 	Description string // optional, up to 200 characters
 	ExchangedOn string // YYYY-MM-DD
 	Status      string // "planned" or "confirmed" (default)
@@ -193,6 +198,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Exchange, err
 		return Exchange{}, invalid(fmt.Errorf("%s %s converts to %s %s", amount, from, converted, to))
 	}
 
+	gain, err := s.gain(in.Received, converted)
+	if err != nil {
+		return Exchange{}, err
+	}
+
 	fromAccount, err := s.checkAccount(ctx, in.FromAccountID, from)
 	if err != nil {
 		return Exchange{}, err
@@ -216,23 +226,55 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Exchange, err
 		Description: description,
 		ExchangedOn: exchangedOn,
 		IncomeID:    s.newID(),
+		Gain:        gain,
 		Status:      st,
 		CreatedAt:   s.now().UTC(),
 
 		FromAccountID: fromAccount,
 		ToAccountID:   toAccount,
 	}
-	inc, out := derived(ex, s.newID())
+	if gain.IsPositive() {
+		ex.GainIncomeID = s.newID()
+	}
+	inc, out, gainInc := derived(ex, s.newID())
 
-	if err := s.exchanges.Save(ctx, ex, inc, out); err != nil {
+	if err := s.exchanges.Save(ctx, ex, inc, out, gainInc); err != nil {
 		return Exchange{}, fmt.Errorf("save exchange: %w", err)
 	}
 	return ex, nil
 }
 
-// derived builds the income (target currency) and the expense (source currency,
-// system exchange category) implied by an exchange. They share its date and status.
-func derived(ex Exchange, expenseID string) (income.Income, expense.Expense) {
+// gain returns what received exceeds converted by (zero money when received is empty or not larger).
+func (s *Service) gain(received string, converted money.Money) (money.Money, error) {
+	received = strings.TrimSpace(received)
+	if received == "" {
+		return money.Zero(converted.Currency()), nil
+	}
+	got, err := money.Parse(received, converted.Currency())
+	if err != nil {
+		return money.Money{}, invalid(err)
+	}
+	if got.Amount() <= converted.Amount() {
+		return money.Zero(converted.Currency()), nil
+	}
+	return got.Sub(converted)
+}
+
+// realRate is the rate the money really got: received over spent, truncated to 4 decimals.
+func realRate(from, received money.Money) money.Rate {
+	n := new(big.Int).Mul(big.NewInt(received.Amount()), big.NewInt(10_000))
+	n.Quo(n, big.NewInt(from.Amount()))
+	r, err := money.NewRate(n.Int64() * 10_000)
+	if err != nil {
+		return money.Rate{}
+	}
+	return r
+}
+
+// derived builds the income (target currency), the expense (source currency, system exchange
+// category) and, when the money received beat the rate, the extra income for the difference.
+// They share the exchange's date and status.
+func derived(ex Exchange, expenseID string) (income.Income, expense.Expense, *income.Income) {
 	inc := income.Income{
 		ID:          ex.IncomeID,
 		Period:      ex.Period,
@@ -255,12 +297,27 @@ func derived(ex Exchange, expenseID string) (income.Income, expense.Expense) {
 		CreatedAt:   ex.CreatedAt,
 		AccountID:   ex.FromAccountID,
 	}
-	return inc, out
+	var gain *income.Income
+	if ex.GainIncomeID != "" && ex.Gain.IsPositive() {
+		received, _ := ex.To.Add(ex.Gain)
+		gain = &income.Income{
+			ID:          ex.GainIncomeID,
+			Period:      ex.Period,
+			Amount:      ex.Gain,
+			Kind:        income.KindExchangeGain,
+			Description: fmt.Sprintf("Exchange %s %s at %s", ex.From, ex.From.Currency(), realRate(ex.From, received)),
+			ReceivedOn:  ex.ExchangedOn,
+			Status:      ex.Status,
+			CreatedAt:   ex.CreatedAt,
+		}
+	}
+	return inc, out, gain
 }
 
 // UpdateInput is a partial update of an exchange: nil fields keep their value.
 type UpdateInput struct {
 	Amount      *string // source amount; the target is recomputed with the exchange's own rate
+	Received    *string // amount really received; "" removes the extra income
 	Description *string
 	ExchangedOn *string
 	Status      *string
@@ -302,6 +359,19 @@ func (s *Service) Update(ctx context.Context, periodStr, id string, in UpdateInp
 		}
 		ex.From, ex.To = amount, converted
 	}
+	if in.Received != nil {
+		if ex.Gain, err = s.gain(*in.Received, ex.To); err != nil {
+			return Exchange{}, err
+		}
+	} else if ex.Gain.IsPositive() && in.Amount != nil {
+		ex.Gain = money.Zero(ex.To.Currency())
+	}
+	switch {
+	case ex.Gain.IsPositive() && ex.GainIncomeID == "":
+		ex.GainIncomeID = s.newID()
+	case !ex.Gain.IsPositive():
+		ex.Gain, ex.GainIncomeID = money.Zero(ex.To.Currency()), ""
+	}
 	if in.Description != nil {
 		description := strings.TrimSpace(*in.Description)
 		if utf8.RuneCountInString(description) > maxDescriptionLength {
@@ -333,8 +403,8 @@ func (s *Service) Update(ctx context.Context, periodStr, id string, in UpdateInp
 		}
 	}
 
-	inc, out := derived(ex, "") // the expense is updated through its exchange ID
-	if err := s.exchanges.Update(ctx, ex, inc, out); err != nil {
+	inc, out, gainInc := derived(ex, "") // the expense is updated through its exchange ID
+	if err := s.exchanges.Update(ctx, ex, inc, out, gainInc); err != nil {
 		return Exchange{}, fmt.Errorf("update exchange: %w", err)
 	}
 	return ex, nil

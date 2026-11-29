@@ -152,7 +152,7 @@ func (s *Service) editable(ctx context.Context, periodStr, id string) (Income, e
 	if inc.Period != p {
 		return Income{}, fmt.Errorf("%w: %q in %s", ErrNotFound, id, p)
 	}
-	if inc.Kind == KindExchange {
+	if inc.Kind == KindExchange || inc.Kind == KindExchangeGain {
 		return Income{}, fmt.Errorf("%w: delete the exchange instead", ErrManagedByExchange)
 	}
 	if inc.CarriedFrom != "" {

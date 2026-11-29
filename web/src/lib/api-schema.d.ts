@@ -1044,6 +1044,8 @@ export interface components {
             from: components["schemas"]["Money"];
             /** @description Account the source money came out of; empty when not tracked. */
             from_account_id: string;
+            /** @description What was received above the rate; zero when nothing extra. */
+            gain: components["schemas"]["Money"];
             id: string;
             /** @description ID of the exchange income created in the target currency. */
             income_id: string;
@@ -1051,6 +1053,8 @@ export interface components {
             period: string;
             /** @example 3.25 */
             rate: string;
+            /** @description What was really received (to + gain). */
+            received: components["schemas"]["Money"];
             /** @enum {string} */
             status: "planned" | "confirmed";
             /** @description What the rate gives (amount × rate). */
@@ -1311,6 +1315,11 @@ export interface components {
             /** @description Account the source money comes out of (an account in the source currency). Its balance goes down by amount. */
             from_account_id?: string;
             /**
+             * @description Amount really received in the target currency. When it exceeds amount × rate, the difference is registered as an extra income (extra de cambio).
+             * @example 2700.00
+             */
+            received?: string;
+            /**
              * @description planned: expected, not happened yet (only counts in view=projected). confirmed (default): happened.
              * @enum {string}
              */
@@ -1549,6 +1558,8 @@ export interface components {
             exchanged_on?: string;
             /** @description Account the source money comes out of; empty removes it. */
             from_account_id?: string;
+            /** @description Amount really received in the target currency; the part above the rate becomes an extra income. Empty removes it. */
+            received?: string;
             /**
              * @description Set confirmed when a planned entry happens; amount and date can be corrected in the same request.
              * @enum {string}

@@ -42,12 +42,12 @@ const (
 // parseKind accepts only the kinds a user may register directly.
 func parseKind(s string) (Kind, error) {
 	switch k := Kind(s); k {
-	case KindSalary, KindExtra, KindExchangeGain:
+	case KindSalary, KindExtra:
 		return k, nil
-	case KindExchange:
+	case KindExchange, KindExchangeGain:
 		return "", fmt.Errorf("kind %q is created automatically when registering an exchange", s)
 	default:
-		return "", fmt.Errorf("kind %q (want %q, %q or %q)", s, KindSalary, KindExtra, KindExchangeGain)
+		return "", fmt.Errorf("kind %q (want %q or %q)", s, KindSalary, KindExtra)
 	}
 }
 

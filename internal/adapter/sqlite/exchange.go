@@ -107,8 +107,8 @@ func NewExchangeRepository(db *sql.DB) *ExchangeRepository {
 	return &ExchangeRepository{db: db}
 }
 
-// Save inserts the exchange, its income and its expense in a single transaction.
-func (r *ExchangeRepository) Save(ctx context.Context, e exchange.Exchange, in income.Income, out expense.Expense) error {
+// Save inserts the exchange, its income, its optional gain income and its expense in a single transaction.
+func (r *ExchangeRepository) Save(ctx context.Context, e exchange.Exchange, in income.Income, out expense.Expense, gain *income.Income) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -120,6 +120,11 @@ func (r *ExchangeRepository) Save(ctx context.Context, e exchange.Exchange, in i
 	// Order follows the foreign keys: exchanges.income_id → incomes, expenses.exchange_id → exchanges.
 	if err := insertIncome(ctx, q, in); err != nil {
 		return fmt.Errorf("insert income: %w", err)
+	}
+	if gain != nil {
+		if err := insertIncome(ctx, q, *gain); err != nil {
+			return fmt.Errorf("insert gain income: %w", err)
+		}
 	}
 	if err := q.InsertExchange(ctx, sqlitedb.InsertExchangeParams{
 		ID:              e.ID,
@@ -136,6 +141,9 @@ func (r *ExchangeRepository) Save(ctx context.Context, e exchange.Exchange, in i
 		Status:          storedStatus(e.Status),
 		FromAccountID:   sql.NullString{String: e.FromAccountID, Valid: e.FromAccountID != ""},
 		ToAccountID:     sql.NullString{String: e.ToAccountID, Valid: e.ToAccountID != ""},
+		GainMinor:       e.Gain.Amount(),
+		GainIncomeID:    sql.NullString{String: e.GainIncomeID, Valid: e.GainIncomeID != ""},
+		ConfirmedAt:     confirmedAt(e.Status, e.CreatedAt),
 	}); err != nil {
 		return fmt.Errorf("insert exchange: %w", err)
 	}
@@ -174,8 +182,8 @@ func (r *ExchangeRepository) ListByPeriod(ctx context.Context, p period.Period) 
 	return out, nil
 }
 
-// Update replaces the exchange, its income and its expense in one transaction.
-func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in income.Income, out expense.Expense) error {
+// Update replaces the exchange, its income, its gain income (created, replaced or removed) and its expense in one transaction.
+func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in income.Income, out expense.Expense, gain *income.Income) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -183,6 +191,18 @@ func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in
 	defer func() { _ = tx.Rollback() }()
 
 	q := sqlitedb.New(tx)
+	prev, err := q.GetExchange(ctx, e.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %q", exchange.ErrNotFound, e.ID)
+	}
+	if err != nil {
+		return err
+	}
+	if gain != nil && !prev.GainIncomeID.Valid {
+		if err := insertIncome(ctx, q, *gain); err != nil {
+			return fmt.Errorf("insert gain income: %w", err)
+		}
+	}
 	n, err := q.UpdateExchange(ctx, sqlitedb.UpdateExchangeParams{
 		FromAmountMinor: e.From.Amount(),
 		ToAmountMinor:   e.To.Amount(),
@@ -191,20 +211,15 @@ func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in
 		Status:          storedStatus(e.Status),
 		FromAccountID:   sql.NullString{String: e.FromAccountID, Valid: e.FromAccountID != ""},
 		ToAccountID:     sql.NullString{String: e.ToAccountID, Valid: e.ToAccountID != ""},
+		GainMinor:       e.Gain.Amount(),
+		GainIncomeID:    sql.NullString{String: e.GainIncomeID, Valid: e.GainIncomeID != ""},
+		Now:             nowText(),
 		ID:              e.ID,
 	})
 	if err := notFoundIfNone(n, err, exchange.ErrNotFound, e.ID); err != nil {
 		return err
 	}
-	if _, err := q.UpdateIncome(ctx, sqlitedb.UpdateIncomeParams{
-		Currency:    string(in.Amount.Currency()),
-		AmountMinor: in.Amount.Amount(),
-		Kind:        storedKind(in.Kind),
-		Description: in.Description,
-		ReceivedOn:  in.ReceivedOn.Format(time.DateOnly),
-		Status:      storedStatus(in.Status),
-		ID:          in.ID,
-	}); err != nil {
+	if err := updateIncome(ctx, q, in); err != nil {
 		return fmt.Errorf("update income: %w", err)
 	}
 	if err := q.UpdateExchangeExpense(ctx, sqlitedb.UpdateExchangeExpenseParams{
@@ -214,8 +229,19 @@ func (r *ExchangeRepository) Update(ctx context.Context, e exchange.Exchange, in
 		Status:      storedStatus(out.Status),
 		AccountID:   sql.NullString{String: out.AccountID, Valid: out.AccountID != ""},
 		ExchangeID:  sql.NullString{String: e.ID, Valid: true},
+		Now:         nowText(),
 	}); err != nil {
 		return fmt.Errorf("update expense: %w", err)
+	}
+	switch {
+	case gain != nil && prev.GainIncomeID.Valid:
+		if err := updateIncome(ctx, q, *gain); err != nil {
+			return fmt.Errorf("update gain income: %w", err)
+		}
+	case gain == nil && prev.GainIncomeID.Valid:
+		if _, err := q.DeleteIncome(ctx, prev.GainIncomeID.String); err != nil {
+			return fmt.Errorf("delete gain income: %w", err)
+		}
 	}
 	return tx.Commit()
 }
@@ -235,6 +261,11 @@ func (r *ExchangeRepository) Delete(ctx context.Context, e exchange.Exchange) er
 	}
 	if err := q.DeleteExchange(ctx, e.ID); err != nil {
 		return fmt.Errorf("delete exchange: %w", err)
+	}
+	if e.GainIncomeID != "" {
+		if _, err := q.DeleteIncome(ctx, e.GainIncomeID); err != nil {
+			return fmt.Errorf("delete gain income: %w", err)
+		}
 	}
 	if _, err := q.DeleteIncome(ctx, e.IncomeID); err != nil {
 		return fmt.Errorf("delete income: %w", err)
@@ -263,6 +294,10 @@ func toExchange(row sqlitedb.Exchange) (exchange.Exchange, error) {
 	if err != nil {
 		return exchange.Exchange{}, fmt.Errorf("exchange row: %w", err)
 	}
+	gain, err := money.New(row.GainMinor, toCurrency)
+	if err != nil {
+		return exchange.Exchange{}, fmt.Errorf("exchange row: %w", err)
+	}
 	rate, err := money.NewRate(row.RateScaled)
 	if err != nil {
 		return exchange.Exchange{}, fmt.Errorf("exchange row: %w", err)
@@ -276,16 +311,18 @@ func toExchange(row sqlitedb.Exchange) (exchange.Exchange, error) {
 		return exchange.Exchange{}, fmt.Errorf("exchange row: %w", err)
 	}
 	return exchange.Exchange{
-		ID:          row.ID,
-		Period:      p,
-		From:        from,
-		To:          to,
-		Rate:        rate,
-		Description: row.Description,
-		ExchangedOn: exchangedOn,
-		IncomeID:    row.IncomeID,
-		Status:      status.Status(row.Status),
-		CreatedAt:   createdAt,
+		ID:           row.ID,
+		Period:       p,
+		From:         from,
+		To:           to,
+		Rate:         rate,
+		Description:  row.Description,
+		ExchangedOn:  exchangedOn,
+		IncomeID:     row.IncomeID,
+		Gain:         gain,
+		GainIncomeID: row.GainIncomeID.String,
+		Status:       status.Status(row.Status),
+		CreatedAt:    createdAt,
 
 		FromAccountID: row.FromAccountID.String,
 		ToAccountID:   row.ToAccountID.String,

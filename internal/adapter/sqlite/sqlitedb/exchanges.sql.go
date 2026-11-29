@@ -39,7 +39,8 @@ func (q *Queries) DeleteRate(ctx context.Context, arg DeleteRateParams) (int64, 
 
 const getExchange = `-- name: GetExchange :one
 SELECT id, period, from_currency, from_amount_minor, to_currency, to_amount_minor,
-       rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id
+       rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id,
+       gain_minor, gain_income_id, confirmed_at
 FROM exchanges
 WHERE id = ?
 `
@@ -62,6 +63,9 @@ func (q *Queries) GetExchange(ctx context.Context, id string) (Exchange, error) 
 		&i.Status,
 		&i.FromAccountID,
 		&i.ToAccountID,
+		&i.GainMinor,
+		&i.GainIncomeID,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }
@@ -121,9 +125,10 @@ func (q *Queries) GetRate(ctx context.Context, arg GetRateParams) (Rate, error) 
 const insertExchange = `-- name: InsertExchange :exec
 INSERT INTO exchanges (
     id, period, from_currency, from_amount_minor, to_currency, to_amount_minor,
-    rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id
+    rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id,
+    gain_minor, gain_income_id, confirmed_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertExchangeParams struct {
@@ -141,6 +146,9 @@ type InsertExchangeParams struct {
 	Status          string
 	FromAccountID   sql.NullString
 	ToAccountID     sql.NullString
+	GainMinor       int64
+	GainIncomeID    sql.NullString
+	ConfirmedAt     sql.NullString
 }
 
 func (q *Queries) InsertExchange(ctx context.Context, arg InsertExchangeParams) error {
@@ -159,13 +167,17 @@ func (q *Queries) InsertExchange(ctx context.Context, arg InsertExchangeParams) 
 		arg.Status,
 		arg.FromAccountID,
 		arg.ToAccountID,
+		arg.GainMinor,
+		arg.GainIncomeID,
+		arg.ConfirmedAt,
 	)
 	return err
 }
 
 const listExchangesByPeriod = `-- name: ListExchangesByPeriod :many
 SELECT id, period, from_currency, from_amount_minor, to_currency, to_amount_minor,
-       rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id
+       rate_scaled, description, exchanged_on, income_id, created_at, status, from_account_id, to_account_id,
+       gain_minor, gain_income_id, confirmed_at
 FROM exchanges
 WHERE period = ?
 ORDER BY exchanged_on, created_at
@@ -195,6 +207,9 @@ func (q *Queries) ListExchangesByPeriod(ctx context.Context, period string) ([]E
 			&i.Status,
 			&i.FromAccountID,
 			&i.ToAccountID,
+			&i.GainMinor,
+			&i.GainIncomeID,
+			&i.ConfirmedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -211,9 +226,15 @@ func (q *Queries) ListExchangesByPeriod(ctx context.Context, period string) ([]E
 
 const updateExchange = `-- name: UpdateExchange :execrows
 UPDATE exchanges
-SET from_amount_minor = ?, to_amount_minor = ?, description = ?, exchanged_on = ?, status = ?,
-    from_account_id = ?, to_account_id = ?
-WHERE id = ?
+SET from_amount_minor = ?1, to_amount_minor = ?2,
+    description = ?3, exchanged_on = ?4,
+    confirmed_at = CASE WHEN ?5 = 'confirmed'
+                        THEN CASE WHEN status = 'confirmed' THEN confirmed_at ELSE ?6 END
+                   END,
+    status = ?5,
+    from_account_id = ?7, to_account_id = ?8,
+    gain_minor = ?9, gain_income_id = ?10
+WHERE id = ?11
 `
 
 type UpdateExchangeParams struct {
@@ -222,8 +243,11 @@ type UpdateExchangeParams struct {
 	Description     string
 	ExchangedOn     string
 	Status          string
+	Now             sql.NullString
 	FromAccountID   sql.NullString
 	ToAccountID     sql.NullString
+	GainMinor       int64
+	GainIncomeID    sql.NullString
 	ID              string
 }
 
@@ -234,8 +258,11 @@ func (q *Queries) UpdateExchange(ctx context.Context, arg UpdateExchangeParams) 
 		arg.Description,
 		arg.ExchangedOn,
 		arg.Status,
+		arg.Now,
 		arg.FromAccountID,
 		arg.ToAccountID,
+		arg.GainMinor,
+		arg.GainIncomeID,
 		arg.ID,
 	)
 	if err != nil {

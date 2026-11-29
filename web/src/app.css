@@ -593,6 +593,10 @@ tfoot td {
   }
 }
 
+.entry-form .row .small input {
+  max-width: 9rem;
+}
+
 /* Disabled entries: still listed, but they don't count */
 tr.off td:not(:last-child) {
   opacity: 0.55;

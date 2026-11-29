@@ -56,9 +56,11 @@ type fakeExchanges struct {
 	saved    []Exchange
 	incomes  []income.Income
 	expenses []expense.Expense
+	gains    []*income.Income
 }
 
-func (f *fakeExchanges) Save(_ context.Context, e Exchange, in income.Income, out expense.Expense) error {
+func (f *fakeExchanges) Save(_ context.Context, e Exchange, in income.Income, out expense.Expense, gain *income.Income) error {
+	f.gains = append(f.gains, gain)
 	f.saved = append(f.saved, e)
 	f.incomes = append(f.incomes, in)
 	f.expenses = append(f.expenses, out)
@@ -84,10 +86,10 @@ func (f *fakeExchanges) ListByPeriod(_ context.Context, p period.Period) ([]Exch
 	return out, nil
 }
 
-func (f *fakeExchanges) Update(_ context.Context, e Exchange, in income.Income, out expense.Expense) error {
+func (f *fakeExchanges) Update(_ context.Context, e Exchange, in income.Income, out expense.Expense, gain *income.Income) error {
 	for i := range f.saved {
 		if f.saved[i].ID == e.ID {
-			f.saved[i], f.incomes[i] = e, in
+			f.saved[i], f.incomes[i], f.gains[i] = e, in, gain
 			out.ID = f.expenses[i].ID
 			f.expenses[i] = out
 			return nil
@@ -102,6 +104,7 @@ func (f *fakeExchanges) Delete(_ context.Context, e Exchange) error {
 			f.saved = append(f.saved[:i], f.saved[i+1:]...)
 			f.incomes = append(f.incomes[:i], f.incomes[i+1:]...)
 			f.expenses = append(f.expenses[:i], f.expenses[i+1:]...)
+			f.gains = append(f.gains[:i], f.gains[i+1:]...)
 			return nil
 		}
 	}
@@ -462,5 +465,77 @@ func TestRateFallsBackToEarlierPeriod(t *testing.T) {
 	}
 	if got, _ := f.svc.Rate(ctx, august); got.Rate.String() != "3.4" || got.Period.String() != "2026-08" {
 		t.Errorf("rate = %s of %s, want 3.4 of 2026-08", got.Rate, got.Period)
+	}
+}
+
+func TestRegisterWithReceivedCreatesGain(t *testing.T) {
+	f := newFixture()
+	f.setRate(t, "3.25")
+
+	ex, err := f.svc.Register(context.Background(), RegisterInput{
+		PairInput: usdPen, Amount: "800.00", Received: "2700.00", ExchangedOn: "2026-07-27",
+	})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if ex.To.String() != "2600.00" || ex.Gain.String() != "100.00" || ex.GainIncomeID == "" {
+		t.Fatalf("to = %s, gain = %s, gain income = %q", ex.To, ex.Gain, ex.GainIncomeID)
+	}
+	gain := f.exchanges.gains[0]
+	if gain == nil || gain.Kind != income.KindExchangeGain || gain.Amount.String() != "100.00" {
+		t.Fatalf("gain income = %+v", gain)
+	}
+	if want := "Exchange 800.00 USD at 3.375"; gain.Description != want {
+		t.Errorf("description = %q, want %q", gain.Description, want)
+	}
+}
+
+func TestRegisterWithoutExtraHasNoGain(t *testing.T) {
+	f := newFixture()
+	f.setRate(t, "3.25")
+
+	for _, received := range []string{"", "2600.00", "2500.00"} {
+		ex, err := f.svc.Register(context.Background(), RegisterInput{
+			PairInput: usdPen, Amount: "800.00", Received: received, ExchangedOn: "2026-07-27",
+		})
+		if err != nil {
+			t.Fatalf("Register(%q): %v", received, err)
+		}
+		if ex.Gain.IsPositive() || ex.GainIncomeID != "" {
+			t.Errorf("received %q: gain = %s, income %q", received, ex.Gain, ex.GainIncomeID)
+		}
+	}
+	for i, g := range f.exchanges.gains {
+		if g != nil {
+			t.Errorf("exchange %d saved a gain income", i)
+		}
+	}
+}
+
+func TestUpdateReceivedAddsAndRemovesGain(t *testing.T) {
+	f := newFixture()
+	f.setRate(t, "3.25")
+	ctx := context.Background()
+	ex, err := f.svc.Register(ctx, RegisterInput{PairInput: usdPen, Amount: "800.00", ExchangedOn: "2026-07-27"})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	received := "2700.00"
+	got, err := f.svc.Update(ctx, "2026-07", ex.ID, UpdateInput{Received: &received})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got.Gain.String() != "100.00" || got.GainIncomeID == "" || f.exchanges.gains[0] == nil {
+		t.Fatalf("gain = %s, income %q", got.Gain, got.GainIncomeID)
+	}
+
+	none := ""
+	got, err = f.svc.Update(ctx, "2026-07", ex.ID, UpdateInput{Received: &none})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got.Gain.IsPositive() || got.GainIncomeID != "" || f.exchanges.gains[0] != nil {
+		t.Errorf("gain not removed: %s, income %q", got.Gain, got.GainIncomeID)
 	}
 }

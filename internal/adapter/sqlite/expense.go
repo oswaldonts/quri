@@ -96,6 +96,7 @@ func insertExpense(ctx context.Context, q *sqlitedb.Queries, e expense.Expense) 
 		SeriesID:    sql.NullString{String: e.SeriesID, Valid: e.SeriesID != ""},
 		SeriesNo:    sql.NullInt64{Int64: int64(e.SeriesNo), Valid: e.SeriesID != ""},
 		SeriesTotal: sql.NullInt64{Int64: int64(e.SeriesTotal), Valid: e.SeriesID != ""},
+		ConfirmedAt: confirmedAt(e.Status, e.CreatedAt),
 	}); err != nil {
 		return fmt.Errorf("insert expense: %w", err)
 	}
@@ -183,6 +184,7 @@ func (r *ExpenseRepository) Update(ctx context.Context, e expense.Expense) error
 		Status:      storedStatus(e.Status),
 		AccountID:   sql.NullString{String: e.AccountID, Valid: e.AccountID != ""},
 		Disabled:    boolToInt(e.Disabled),
+		Now:         nowText(),
 		ID:          e.ID,
 	})
 	if err := notFoundIfNone(n, err, expense.ErrNotFound, e.ID); err != nil {
@@ -238,4 +240,17 @@ func (r *ExpenseRepository) DeleteSeriesFrom(ctx context.Context, seriesID strin
 		Period:   from.String(),
 	})
 	return err
+}
+
+// confirmedAt is the confirmation time stored with a new row: its creation when it starts confirmed.
+func confirmedAt(st status.Status, createdAt time.Time) sql.NullString {
+	if st != status.Confirmed {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: formatTime(createdAt), Valid: true}
+}
+
+// nowText is the current time as stored, used when an update confirms a planned row.
+func nowText() sql.NullString {
+	return sql.NullString{String: formatTime(time.Now().UTC()), Valid: true}
 }

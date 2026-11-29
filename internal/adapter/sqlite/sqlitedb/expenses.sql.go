@@ -80,7 +80,7 @@ func (q *Queries) DeleteSeriesFrom(ctx context.Context, arg DeleteSeriesFromPara
 }
 
 const getExpense = `-- name: GetExpense :one
-SELECT id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, disabled, series_id, series_no, series_total
+SELECT id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, disabled, series_id, series_no, series_total, confirmed_at
 FROM expenses
 WHERE id = ?
 `
@@ -104,13 +104,14 @@ func (q *Queries) GetExpense(ctx context.Context, id string) (Expense, error) {
 		&i.SeriesID,
 		&i.SeriesNo,
 		&i.SeriesTotal,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }
 
 const insertExpense = `-- name: InsertExpense :exec
-INSERT INTO expenses (id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, series_id, series_no, series_total)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO expenses (id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, series_id, series_no, series_total, confirmed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertExpenseParams struct {
@@ -128,6 +129,7 @@ type InsertExpenseParams struct {
 	SeriesID    sql.NullString
 	SeriesNo    sql.NullInt64
 	SeriesTotal sql.NullInt64
+	ConfirmedAt sql.NullString
 }
 
 func (q *Queries) InsertExpense(ctx context.Context, arg InsertExpenseParams) error {
@@ -146,6 +148,7 @@ func (q *Queries) InsertExpense(ctx context.Context, arg InsertExpenseParams) er
 		arg.SeriesID,
 		arg.SeriesNo,
 		arg.SeriesTotal,
+		arg.ConfirmedAt,
 	)
 	return err
 }
@@ -223,7 +226,7 @@ func (q *Queries) ListExpenseTagsByPeriod(ctx context.Context, period string) ([
 }
 
 const listExpensesByPeriod = `-- name: ListExpensesByPeriod :many
-SELECT id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, disabled, series_id, series_no, series_total
+SELECT id, period, category_id, currency, amount_minor, description, spent_on, exchange_id, created_at, status, account_id, disabled, series_id, series_no, series_total, confirmed_at
 FROM expenses
 WHERE period = ?
 ORDER BY spent_on, created_at
@@ -254,6 +257,7 @@ func (q *Queries) ListExpensesByPeriod(ctx context.Context, period string) ([]Ex
 			&i.SeriesID,
 			&i.SeriesNo,
 			&i.SeriesTotal,
+			&i.ConfirmedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -294,8 +298,12 @@ func (q *Queries) SetExpenseSeries(ctx context.Context, arg SetExpenseSeriesPara
 
 const updateExchangeExpense = `-- name: UpdateExchangeExpense :exec
 UPDATE expenses
-SET amount_minor = ?, description = ?, spent_on = ?, status = ?, account_id = ?
-WHERE exchange_id = ?
+SET amount_minor = ?1, description = ?2, spent_on = ?3,
+    confirmed_at = CASE WHEN ?4 = 'confirmed'
+                        THEN CASE WHEN status = 'confirmed' THEN confirmed_at ELSE ?5 END
+                   END,
+    status = ?4, account_id = ?6
+WHERE exchange_id = ?7
 `
 
 type UpdateExchangeExpenseParams struct {
@@ -303,6 +311,7 @@ type UpdateExchangeExpenseParams struct {
 	Description string
 	SpentOn     string
 	Status      string
+	Now         sql.NullString
 	AccountID   sql.NullString
 	ExchangeID  sql.NullString
 }
@@ -314,6 +323,7 @@ func (q *Queries) UpdateExchangeExpense(ctx context.Context, arg UpdateExchangeE
 		arg.Description,
 		arg.SpentOn,
 		arg.Status,
+		arg.Now,
 		arg.AccountID,
 		arg.ExchangeID,
 	)
@@ -322,8 +332,13 @@ func (q *Queries) UpdateExchangeExpense(ctx context.Context, arg UpdateExchangeE
 
 const updateExpense = `-- name: UpdateExpense :execrows
 UPDATE expenses
-SET category_id = ?, currency = ?, amount_minor = ?, description = ?, spent_on = ?, status = ?, account_id = ?, disabled = ?
-WHERE id = ?
+SET category_id = ?1, currency = ?2, amount_minor = ?3,
+    description = ?4, spent_on = ?5,
+    confirmed_at = CASE WHEN ?6 = 'confirmed'
+                        THEN CASE WHEN status = 'confirmed' THEN confirmed_at ELSE ?7 END
+                   END,
+    status = ?6, account_id = ?8, disabled = ?9
+WHERE id = ?10
 `
 
 type UpdateExpenseParams struct {
@@ -333,6 +348,7 @@ type UpdateExpenseParams struct {
 	Description string
 	SpentOn     string
 	Status      string
+	Now         sql.NullString
 	AccountID   sql.NullString
 	Disabled    int64
 	ID          string
@@ -346,6 +362,7 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (i
 		arg.Description,
 		arg.SpentOn,
 		arg.Status,
+		arg.Now,
 		arg.AccountID,
 		arg.Disabled,
 		arg.ID,
