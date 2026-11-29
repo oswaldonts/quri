@@ -1,12 +1,12 @@
 <script lang="ts">
   import { choose, confirmAction } from './confirm.svelte'
-  import { revealRow } from './flash'
+  import { showToast } from './toast.svelte'
   import DatePicker from './DatePicker.svelte'
   import Select from './Select.svelte'
   import { tick } from 'svelte'
   import { api, connectionError, failureMessage, type Schemas } from './api'
   import { today } from './dates'
-  import { compareAmounts, formatMoney, parseAmount, sumAmounts, type Currency } from './money'
+  import { formatMoney, parseAmount, sumAmounts, type Currency } from './money'
 
   // refresh changes whenever any panel saved something, so every list reloads.
   let { period, currency, planning, refresh, onchange }: {
@@ -104,18 +104,6 @@
     if (!editingId) accountId = defaultAccount()
   })
 
-  // The entry just saved: its row is highlighted and scrolled into view.
-  let savedId = $state('')
-  function markSaved(id: string) {
-    savedId = id
-    setTimeout(() => savedId === id && (savedId = ''), 3000)
-  }
-  $effect(() => {
-    if (savedId && expenses.some((x) => x.id === savedId)) revealRow(savedId)
-  })
-
-  let openCat = $state('')
-
   async function submit(event: SubmitEvent) {
     event.preventDefault()
     formError = ''
@@ -173,8 +161,7 @@
         }
       }
       remember(accountId)
-      openCat = categoryId
-      markSaved(data?.id ?? editingId)
+      showToast(editingId ? 'Gasto actualizado' : 'Gasto guardado')
       if (editingId) cancel()
       amount = ''
       description = ''
@@ -224,12 +211,12 @@
     formError = ''
   }
 
-  // A planned expense that happened: it starts counting in the summary.
-  async function confirmExpense(expense: Schemas['Expense']) {
+  // Confirming a planned expense makes it count in the summary; planning it again takes it out.
+  async function setStatus(expense: Schemas['Expense'], status: 'planned' | 'confirmed') {
     try {
       const { error, response } = await api.PATCH('/periods/{period}/expenses/{id}', {
         params: { path: { period, id: expense.id } },
-        body: { status: 'confirmed' },
+        body: { status },
       })
       if (error) loadError = failureMessage(response, error)
       else onchange()
@@ -268,15 +255,13 @@
 
   type CategoryGroup = { id: string; name: string; items: Schemas['Expense'][] }
 
-  // By category, the one with the most spent first (the sums are in the summary above; disabled
-  // entries don't count for the order).
+  // By category, in alphabetical order.
   const groups = $derived.by<CategoryGroup[]>(() => {
     const byCategory = new Map<string, Schemas['Expense'][]>()
     for (const e of expenses) byCategory.set(e.category_id, [...(byCategory.get(e.category_id) ?? []), e])
-    const counted = (items: Schemas['Expense'][]) => sumAmounts(items.filter((e) => !e.disabled).map((e) => e.amount))
     return [...byCategory]
       .map(([id, items]) => ({ id, name: categoryName(id), items }))
-      .sort((a, b) => compareAmounts(counted(b.items), counted(a.items)) || a.name.localeCompare(b.name))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
   })
 
   const grandTotal = $derived(sumAmounts(expenses.filter((e) => !e.disabled).map((e) => e.amount)))
@@ -288,7 +273,7 @@
 </script>
 
 {#snippet row(e: Schemas['Expense'], fallback: string)}
-  <tr id="row-{e.id}" class:off={e.disabled} class:saved={e.id === savedId}>
+  <tr id="row-{e.id}" class:off={e.disabled}>
     <td>{e.spent_on}</td>
     <td>
       {e.description || fallback}
@@ -304,7 +289,9 @@
         {#if e.status === 'planned'}<span class="muted">Se confirma en Cambios de moneda</span>{/if}
       {:else}
         {#if e.status === 'planned'}
-          <button class="link neutral" aria-label="Confirmar gasto" onclick={() => confirmExpense(e)}>Confirmar</button>
+          <button class="link neutral" aria-label="Confirmar gasto" onclick={() => setStatus(e, 'confirmed')}>Confirmar</button>
+        {:else}
+          <button class="link neutral" aria-label="Volver a planeado" onclick={() => setStatus(e, 'planned')}>Planear</button>
         {/if}
         <button class="link neutral" aria-label="Editar gasto" onclick={() => edit(e)}>Editar</button>
         <button class="link" aria-label="Eliminar gasto" onclick={() => remove(e)}>Eliminar</button>
@@ -395,7 +382,7 @@
       {#each groups as c (c.id)}
         {@const counted = c.items.filter((e) => !e.disabled)}
         {@const total = sumAmounts(counted.map((e) => e.amount))}
-        <details open={c.id === openCat}>
+        <details>
           <summary>
             <span class="cat-name">{c.name} <span class="muted">({c.items.length})</span></span>
             <span class="cat-share" aria-hidden="true">

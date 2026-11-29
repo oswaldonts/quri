@@ -5,11 +5,13 @@
   import Login from './lib/Login.svelte'
   import { session } from './lib/session.svelte'
   import Setup from './lib/Setup.svelte'
+  import Toast from './lib/Toast.svelte'
 
   onMount(() => session.check())
 </script>
 
 <ConfirmDialog />
+<Toast />
 
 {#if session.state === 'loading'}
   <p class="center muted">Cargando…</p>
